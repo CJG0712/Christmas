@@ -25,3 +25,9 @@ dist-ssr
 
 # Vite cache
 .vite/
+
+# Tencent Cloud EdgeOne
+.env
+.edgeone/*
+.tef_dist/*
+  

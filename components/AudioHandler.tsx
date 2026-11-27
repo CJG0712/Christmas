@@ -4,45 +4,44 @@ import { AudioData } from '../types';
 interface Props {
   isPlaying: boolean;
   audioUrl?: string;
-  onAudioUpdate: (data: AudioData) => void;
-  /** 有声自动播放被浏览器拦截时回调（用于界面提示用户点击开声） */
+  audioRef: React.MutableRefObject<AudioData>;
   onAutoplayBlocked?: () => void;
 }
 
-const AudioHandler: React.FC<Props> = ({ isPlaying, audioUrl, onAudioUpdate, onAutoplayBlocked }) => {
+/**
+ * Web Audio Analyser writing directly into a shared ref (zero 60fps React re-renders)
+ */
+const AudioHandler: React.FC<Props> = ({ isPlaying, audioUrl, audioRef, onAutoplayBlocked }) => {
   const audioContextRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const sourceRef = useRef<MediaElementAudioSourceNode | null>(null);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const elementRef = useRef<HTMLAudioElement | null>(null);
   const rafRef = useRef<number | null>(null);
+  const bufferRef = useRef<Uint8Array | null>(null);
 
-  // Initialize Audio Element once
   useEffect(() => {
-     if (!audioRef.current) {
-         audioRef.current = new Audio();
-         audioRef.current.crossOrigin = "anonymous";
-         audioRef.current.loop = true;
-         // 调试句柄（自动化验证用）
-         (window as any).__christmasAudio = audioRef.current;
-     }
+    if (!elementRef.current) {
+      elementRef.current = new Audio();
+      elementRef.current.crossOrigin = 'anonymous';
+      elementRef.current.loop = true;
+      (window as any).__christmasAudio = elementRef.current;
+    }
   }, []);
 
-  // 用户当前是否想要播放（解锁逻辑要尊重用户暂停的意愿：
-  // 用户主动暂停后，点击界面不应重新播放）
   const isPlayingRef = useRef(isPlaying);
-  useEffect(() => { isPlayingRef.current = isPlaying; }, [isPlaying]);
+  useEffect(() => {
+    isPlayingRef.current = isPlaying;
+  }, [isPlaying]);
 
-  // 首次用户交互（点击/触摸）后：恢复声音并唤醒 AudioContext；
-  // 仅当用户意图是「播放中」而播放尚未启动时，才尝试启动
   useEffect(() => {
     const unlock = () => {
-      const audio = audioRef.current;
+      const audio = elementRef.current;
       if (!audio) return;
       if (audioContextRef.current && audioContextRef.current.state === 'suspended') {
         audioContextRef.current.resume().catch(() => {});
       }
       if (audio.paused) {
-        if (!isPlayingRef.current) return; // 用户已暂停，不要强行播放
+        if (!isPlayingRef.current) return;
         audio.muted = false;
         audio.play().catch(() => {
           audio.muted = true;
@@ -56,86 +55,82 @@ const AudioHandler: React.FC<Props> = ({ isPlaying, audioUrl, onAudioUpdate, onA
     return () => document.removeEventListener('pointerdown', unlock);
   }, []);
 
-  // Handle URL updates
   useEffect(() => {
-     if (audioRef.current && audioUrl) {
-         const wasPlaying = !audioRef.current.paused;
-         audioRef.current.src = audioUrl;
-         if (wasPlaying || isPlaying) {
-             audioRef.current.play().catch(e => console.warn("Playback failed on src change", e));
-         }
-     }
+    if (elementRef.current && audioUrl) {
+      const wasPlaying = !elementRef.current.paused;
+      elementRef.current.src = audioUrl;
+      if (wasPlaying || isPlayingRef.current) {
+        elementRef.current.play().catch((e) => console.warn('Playback failed on src change', e));
+      }
+    }
   }, [audioUrl]);
 
-  // Handle Play/Pause and Context creation
   useEffect(() => {
-    if(!audioRef.current) return;
+    const audio = elementRef.current;
+    if (!audio) return;
 
-    if(isPlaying) {
-        // Init context on first user interaction (isPlaying)
-        if(!audioContextRef.current) {
-            const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
-            audioContextRef.current = new AudioContextClass();
-            analyserRef.current = audioContextRef.current.createAnalyser();
-            analyserRef.current.fftSize = 256;
-            
-            sourceRef.current = audioContextRef.current.createMediaElementSource(audioRef.current);
-            sourceRef.current.connect(analyserRef.current);
-            analyserRef.current.connect(audioContextRef.current.destination);
-        }
+    if (isPlaying) {
+      if (!audioContextRef.current) {
+        const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
+        audioContextRef.current = new AudioContextClass();
+        analyserRef.current = audioContextRef.current.createAnalyser();
+        analyserRef.current.fftSize = 256;
+        analyserRef.current.smoothingTimeConstant = 0.82;
+        bufferRef.current = new Uint8Array(analyserRef.current.frequencyBinCount);
 
-        if(audioContextRef.current?.state === 'suspended') {
-            audioContextRef.current.resume();
-        }
-        
-        // Ensure source is set if it was initialized empty
-        if (!audioRef.current.src && audioUrl) {
-            audioRef.current.src = audioUrl;
-        }
+        sourceRef.current = audioContextRef.current.createMediaElementSource(audio);
+        sourceRef.current.connect(analyserRef.current);
+        analyserRef.current.connect(audioContextRef.current.destination);
+      }
 
-        const playPromise = audioRef.current.play();
-        if (playPromise !== undefined) {
-            playPromise.catch((error: any) => {
-                console.warn("Audio autoplay prevented or failed:", error);
-                // 浏览器禁止有声自动播放 → 降级为静音播放，首次点击后恢复声音
-                if (error && error.name === 'NotAllowedError' && !audioRef.current!.muted) {
-                    onAutoplayBlocked?.();
-                    audioRef.current!.muted = true;
-                    audioRef.current!.play().catch((e: any) =>
-                        console.warn("Muted autoplay also failed:", e));
-                }
-            });
-        }
+      if (audioContextRef.current.state === 'suspended') {
+        audioContextRef.current.resume().catch(() => {});
+      }
 
-        const update = () => {
-            if (analyserRef.current) {
-                const dataArray = new Uint8Array(analyserRef.current.frequencyBinCount);
-                analyserRef.current.getByteFrequencyData(dataArray);
-                
-                // Calculate average
-                let sum = 0;
-                for (let i = 0; i < dataArray.length; i++) {
-                    sum += dataArray[i];
-                }
-                const average = sum / dataArray.length;
-                
-                onAudioUpdate({
-                    averageFrequency: average,
-                    frequencyData: dataArray
-                });
-            }
-            rafRef.current = requestAnimationFrame(update);
-        };
-        update();
+      if (!audio.src && audioUrl) {
+        audio.src = audioUrl;
+      }
+
+      const playPromise = audio.play();
+      if (playPromise !== undefined) {
+        playPromise.catch((error: any) => {
+          if (error && error.name === 'NotAllowedError' && !audio.muted) {
+            onAutoplayBlocked?.();
+            audio.muted = true;
+            audio.play().catch(() => {});
+          }
+        });
+      }
+
+      const update = () => {
+        if (analyserRef.current && bufferRef.current) {
+          analyserRef.current.getByteFrequencyData(bufferRef.current);
+          const data = bufferRef.current;
+          let sum = 0;
+          let bassSum = 0;
+          const bassBins = Math.min(18, data.length);
+          for (let i = 0; i < data.length; i++) {
+            sum += data[i];
+            if (i < bassBins) bassSum += data[i];
+          }
+          audioRef.current.averageFrequency = sum / data.length;
+          audioRef.current.bassFrequency = bassSum / bassBins;
+          audioRef.current.frequencyData = data;
+        }
+        rafRef.current = requestAnimationFrame(update);
+      };
+      update();
     } else {
-        audioRef.current.pause();
-        if(rafRef.current) cancelAnimationFrame(rafRef.current);
+      audio.pause();
+      audioRef.current.averageFrequency = 0;
+      audioRef.current.bassFrequency = 0;
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
     }
 
     return () => {
-        if(rafRef.current) cancelAnimationFrame(rafRef.current);
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
     };
-  }, [isPlaying, onAudioUpdate]); // Removed audioUrl from here to separate concerns
+  }, [isPlaying, audioRef, audioUrl, onAutoplayBlocked]);
 
   return null;
 };

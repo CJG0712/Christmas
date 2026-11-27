@@ -2,239 +2,312 @@ import React, { useLayoutEffect, useRef, useMemo } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { TREE_HEIGHT, TREE_RADIUS_BASE } from '../constants';
-import { AppMode, AudioData, Gesture, HandData } from '../types';
+import { AppMode, AudioData, ThemePalette } from '../types';
 
 interface Props {
   mode: AppMode;
-  audioData: AudioData;
-  handData: HandData;
-  boxCount: number;
-  bellCount: number;
-  boxColor1: string;
-  boxColor2: string;
-  bellColor: string;
+  audioRef: React.MutableRefObject<AudioData>;
+  ornamentCount: number;
+  visible: boolean;
+  theme: ThemePalette;
 }
 
-const Ornaments: React.FC<Props> = ({ mode, audioData, handData, boxCount, bellCount, boxColor1, boxColor2, bellColor }) => {
-  const boxMeshRef = useRef<THREE.InstancedMesh>(null);
-  const sphereMeshRef = useRef<THREE.InstancedMesh>(null);
+interface OrnamentItem {
+  treePos: THREE.Vector3;
+  galaxyPos: THREE.Vector3;
+  ringPos: THREE.Vector3;
+  heartPos: THREE.Vector3;
+  currentPos: THREE.Vector3;
+  type: number;
+  baseScale: number;
+  rotation: THREE.Euler;
+  orbitSpeed: number;
+  isPedestalGift?: boolean;
+}
+
+const Ornaments: React.FC<Props> = ({ mode, audioRef, ornamentCount, visible, theme }) => {
+  const boxCount = Math.max(0, Math.round(ornamentCount * 0.42));
+  const baubleCount = Math.max(0, ornamentCount - boxCount);
+
+  const boxBodyRef = useRef<THREE.InstancedMesh>(null);
+  const ribbonARef = useRef<THREE.InstancedMesh>(null);
+  const ribbonBRef = useRef<THREE.InstancedMesh>(null);
+  const baubleRef = useRef<THREE.InstancedMesh>(null);
+
   const dummy = useMemo(() => new THREE.Object3D(), []);
+  const ribbonDummy = useMemo(() => new THREE.Object3D(), []);
 
-  // Pre-calculate positions and vectors for Boxes
-  const boxes = useMemo(() => {
-    return Array.from({ length: boxCount }).map(() => {
-        // Tree Position
-        const h = (Math.random() * TREE_HEIGHT) - (TREE_HEIGHT / 2);
-        const ratio = (h + (TREE_HEIGHT / 2)) / TREE_HEIGHT;
-        const radiusAtHeight = (1 - ratio) * TREE_RADIUS_BASE;
-        const r = radiusAtHeight * (0.6 + Math.random() * 0.6); // Slightly more scatter
+  const boxes = useMemo<OrnamentItem[]>(() => {
+    const groundY = -TREE_HEIGHT / 2;
+    const pedestalQuota = Math.min(26, Math.floor(boxCount * 0.36));
+    return Array.from({ length: boxCount }).map((_, idx) => {
+      const isPedestalGift = idx < pedestalQuota;
+      let treePos: THREE.Vector3;
+      let baseScale: number;
+
+      if (isPedestalGift) {
+        const angle = (idx / Math.max(pedestalQuota, 1)) * Math.PI * 2 + (idx % 2) * 0.14;
+        const ringLayer = idx % 3;
+        const r = TREE_RADIUS_BASE * (0.42 + ringLayer * 0.24) + (Math.random() - 0.5) * 0.45;
+        baseScale = 0.55 + Math.random() * 0.45;
+        treePos = new THREE.Vector3(Math.cos(angle) * r, groundY + baseScale * 0.42 - 0.15, Math.sin(angle) * r);
+      } else {
+        const h = Math.random() * (TREE_HEIGHT * 0.84) - TREE_HEIGHT / 2 + 0.5;
+        const ratio = (h + TREE_HEIGHT / 2) / TREE_HEIGHT;
+        const maxR = (1 - ratio) * TREE_RADIUS_BASE;
+        const r = maxR * (0.68 + Math.random() * 0.34);
         const angle = Math.random() * Math.PI * 2;
-        
-        const treePos = new THREE.Vector3(Math.cos(angle) * r, h, Math.sin(angle) * r);
-        
-        // Random (Float) Position
-        const randomPos = new THREE.Vector3(
-            (Math.random() - 0.5) * 25,
-            (Math.random() - 0.5) * 20,
-            (Math.random() - 0.5) * 20
-        );
+        baseScale = 0.26 + Math.random() * 0.24;
+        treePos = new THREE.Vector3(Math.cos(angle) * r, h, Math.sin(angle) * r);
+      }
 
-        // Explosion Vector
-        const explosionDir = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
+      const gAngle = Math.random() * Math.PI * 2;
+      const gRadius = 2.5 + Math.random() * 12.5;
+      const galaxyPos = new THREE.Vector3(Math.cos(gAngle) * gRadius, (Math.random() - 0.5) * 7.5, Math.sin(gAngle) * gRadius);
 
-        // 50/50 split for box colors, actual color applied in layout effect
-        const type = Math.random() > 0.5 ? 1 : 2;
-        const scale = 0.2 + Math.random() * 0.3;
-        
-        return { 
-            treePos, 
-            randomPos, 
-            explosionDir, 
-            currentPos: treePos.clone(), 
-            type, 
-            baseScale: scale,
-            rotation: new THREE.Euler(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI)
-        };
+      const rAngle = (idx / Math.max(boxCount, 1)) * Math.PI * 2;
+      const rRadius = 12.6 + (Math.random() - 0.5) * 2.6;
+      const ringPos = new THREE.Vector3(
+        Math.cos(rAngle) * rRadius,
+        (Math.random() - 0.5) * 3.4,
+        Math.sin(rAngle) * rRadius * 0.65 - 2.8
+      );
+
+      const hAngle = Math.random() * Math.PI * 2;
+      const hRadius = 12.0 + Math.random() * 6.5;
+      const heartPos = new THREE.Vector3(
+        Math.cos(hAngle) * hRadius,
+        (Math.random() - 0.5) * 9.0 + 1.0,
+        -6.8 - Math.random() * 6.0
+      );
+
+      return {
+        treePos,
+        galaxyPos,
+        ringPos,
+        heartPos,
+        currentPos: treePos.clone(),
+        type: idx % 3,
+        baseScale,
+        rotation: isPedestalGift
+          ? new THREE.Euler(0, Math.random() * Math.PI * 2, 0)
+          : new THREE.Euler(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI),
+        orbitSpeed: 0.12 + Math.random() * 0.25,
+        isPedestalGift,
+      };
     });
   }, [boxCount]);
 
-  // Pre-calculate positions and vectors for Spheres (Bells)
-  const spheres = useMemo(() => {
-    return Array.from({ length: bellCount }).map(() => {
-        // Tree Position
-        const h = (Math.random() * TREE_HEIGHT) - (TREE_HEIGHT / 2);
-        const ratio = (h + (TREE_HEIGHT / 2)) / TREE_HEIGHT;
-        const radiusAtHeight = (1 - ratio) * TREE_RADIUS_BASE;
-        const r = radiusAtHeight * (0.6 + Math.random() * 0.6);
-        const angle = Math.random() * Math.PI * 2;
+  const baubles = useMemo<OrnamentItem[]>(() => {
+    return Array.from({ length: baubleCount }).map((_, idx) => {
+      const h = Math.random() * (TREE_HEIGHT * 0.9) - TREE_HEIGHT / 2 + 0.3;
+      const ratio = (h + TREE_HEIGHT / 2) / TREE_HEIGHT;
+      const maxR = (1 - ratio) * TREE_RADIUS_BASE;
+      const r = maxR * (0.72 + Math.random() * 0.32);
+      const angle = Math.random() * Math.PI * 2;
 
-        const treePos = new THREE.Vector3(Math.cos(angle) * r, h, Math.sin(angle) * r);
+      const treePos = new THREE.Vector3(Math.cos(angle) * r, h, Math.sin(angle) * r);
 
-        // Random Position
-        const randomPos = new THREE.Vector3(
-            (Math.random() - 0.5) * 25,
-            (Math.random() - 0.5) * 20,
-            (Math.random() - 0.5) * 20
-        );
+      const gAngle = Math.random() * Math.PI * 2;
+      const gRadius = 1.8 + Math.random() * 13.5;
+      const galaxyPos = new THREE.Vector3(Math.cos(gAngle) * gRadius, (Math.random() - 0.5) * 8.5, Math.sin(gAngle) * gRadius);
 
-        // Explosion Vector
-        const explosionDir = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
+      const rAngle = (idx / Math.max(baubleCount, 1)) * Math.PI * 2;
+      const rRadius = 11.4 + (Math.random() - 0.5) * 2.8;
+      const ringPos = new THREE.Vector3(
+        Math.cos(rAngle) * rRadius,
+        (Math.random() - 0.5) * 3.2,
+        Math.sin(rAngle) * rRadius * 0.65 - 2.4
+      );
 
-        const scale = 0.2 + Math.random() * 0.2;
+      const hAngle = Math.random() * Math.PI * 2;
+      const hRadius = 10.5 + Math.random() * 7.0;
+      const heartPos = new THREE.Vector3(
+        Math.cos(hAngle) * hRadius,
+        (Math.random() - 0.5) * 9.0 + 1.5,
+        -5.8 - Math.random() * 6.5
+      );
 
-        return { 
-            treePos, 
-            randomPos, 
-            explosionDir, 
-            currentPos: treePos.clone(), 
-            baseScale: scale,
-            rotation: new THREE.Euler(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI)
-        };
+      return {
+        treePos,
+        galaxyPos,
+        ringPos,
+        heartPos,
+        currentPos: treePos.clone(),
+        type: idx % 3,
+        baseScale: 0.14 + Math.random() * 0.16,
+        rotation: new THREE.Euler(Math.random() * Math.PI, Math.random() * Math.PI, 0),
+        orbitSpeed: 0.18 + Math.random() * 0.3,
+      };
     });
-  }, [bellCount]);
-
-  // Initialize Colors
-  useLayoutEffect(() => {
-    if (boxMeshRef.current) {
-        boxes.forEach((data, i) => {
-            const c = data.type === 1 ? boxColor1 : boxColor2;
-            boxMeshRef.current!.setColorAt(i, new THREE.Color(c));
-        });
-        boxMeshRef.current.instanceColor!.needsUpdate = true;
-    }
-  }, [boxes, boxColor1, boxColor2]);
+  }, [baubleCount]);
 
   useLayoutEffect(() => {
-    if (sphereMeshRef.current) {
-        spheres.forEach((data, i) => {
-            sphereMeshRef.current!.setColorAt(i, new THREE.Color(bellColor));
-        });
-        sphereMeshRef.current.instanceColor!.needsUpdate = true;
+    if (boxBodyRef.current) {
+      const c1 = new THREE.Color(theme.boxColor1);
+      const c2 = new THREE.Color(theme.boxColor2);
+      const c3 = new THREE.Color(theme.particleAccent);
+      boxes.forEach((b, i) => {
+        boxBodyRef.current!.setColorAt(i, b.type === 0 ? c1 : b.type === 1 ? c2 : c3);
+      });
+      if (boxBodyRef.current.instanceColor) boxBodyRef.current.instanceColor.needsUpdate = true;
     }
-  }, [spheres, bellColor]);
+  }, [boxes, theme]);
+
+  useLayoutEffect(() => {
+    if (baubleRef.current) {
+      const c1 = new THREE.Color(theme.baubleColor);
+      const c2 = new THREE.Color('#ffffff');
+      const c3 = new THREE.Color(theme.ringColor);
+      baubles.forEach((b, i) => {
+        baubleRef.current!.setColorAt(i, b.type === 0 ? c1 : b.type === 1 ? c2 : c3);
+      });
+      if (baubleRef.current.instanceColor) baubleRef.current.instanceColor.needsUpdate = true;
+    }
+  }, [baubles, theme]);
 
   useFrame((state, delta) => {
-    const beat = audioData.averageFrequency / 255;
-    // UPDATE: Shatter on OPEN or PINCH
-    const isShattering = handData.gesture === Gesture.OPEN || handData.gesture === Gesture.PINCH;
-    const diffusionCoef = 10;
-    const speed = isShattering ? 4 * delta : 2 * delta;
-    const time = state.clock.getElapsedTime();
+    if (!visible) return;
+    const dt = Math.min(delta, 0.05);
+    const t = state.clock.getElapsedTime();
+    const beat = audioRef.current.averageFrequency / 255;
+    const speed = 1 - Math.exp(-dt * 3.4);
 
-    // Update Boxes
-    if (boxMeshRef.current) {
-        boxes.forEach((data, i) => {
-            let targetX, targetY, targetZ;
+    const isQuietBackdropMode =
+      mode === AppMode.HEART ||
+      mode === AppMode.LOVE_520 ||
+      mode === AppMode.LOVE_1314 ||
+      mode === AppMode.LOVE_5201314;
 
-            if (mode === AppMode.TREE) {
-                targetX = data.treePos.x;
-                targetY = data.treePos.y;
-                targetZ = data.treePos.z;
-            } else {
-                targetX = data.randomPos.x;
-                targetY = data.randomPos.y;
-                targetZ = data.randomPos.z;
-            }
+    if (boxBodyRef.current && ribbonARef.current && ribbonBRef.current && boxCount > 0) {
+      const modeScaleFactor =
+        mode === AppMode.TREE ? 1.0 : mode === AppMode.GALAXY ? 1.12 : mode === AppMode.RING_TEXT ? 0.52 : 0.38;
 
-            if (isShattering) {
-                const explosionScale = 1.0 + (beat * 0.5);
-                targetX += data.explosionDir.x * diffusionCoef * explosionScale;
-                targetY += data.explosionDir.y * diffusionCoef * explosionScale;
-                targetZ += data.explosionDir.z * diffusionCoef * explosionScale;
-            }
+      for (let i = 0; i < boxes.length; i++) {
+        const b = boxes[i];
+        const target =
+          mode === AppMode.TREE
+            ? b.treePos
+            : mode === AppMode.GALAXY
+            ? b.galaxyPos
+            : mode === AppMode.RING_TEXT
+            ? b.ringPos
+            : b.heartPos;
 
-            // Lerp Position
-            data.currentPos.x += (targetX - data.currentPos.x) * speed;
-            data.currentPos.y += (targetY - data.currentPos.y) * speed;
-            data.currentPos.z += (targetZ - data.currentPos.z) * speed;
+        b.currentPos.lerp(target, speed);
+        dummy.position.copy(b.currentPos);
 
-            dummy.position.copy(data.currentPos);
-            
-            // Apply slight rotation for liveliness
-            dummy.rotation.set(
-                data.rotation.x + time * 0.2, 
-                data.rotation.y + time * 0.2, 
-                data.rotation.z
-            );
+        if (mode === AppMode.GALAXY) {
+          dummy.position.y += Math.sin(t * 0.9 + i) * 0.14;
+          dummy.rotation.set(b.rotation.x + t * b.orbitSpeed, b.rotation.y + t * b.orbitSpeed, b.rotation.z);
+        } else if (mode === AppMode.TREE && b.isPedestalGift) {
+          dummy.rotation.set(0, b.rotation.y + Math.sin(t * 0.4 + i) * 0.04, 0);
+        } else {
+          dummy.rotation.set(b.rotation.x + t * 0.18, b.rotation.y + t * 0.24, b.rotation.z);
+        }
 
-            // Scale with Beat
-            const s = data.baseScale * (1 + beat * 0.5);
-            dummy.scale.set(s, s, s);
+        const s = b.baseScale * modeScaleFactor * (1 + beat * 0.24);
+        dummy.scale.set(s, s, s);
+        dummy.updateMatrix();
+        boxBodyRef.current.setMatrixAt(i, dummy.matrix);
 
-            dummy.updateMatrix();
-            boxMeshRef.current!.setMatrixAt(i, dummy.matrix);
-        });
-        boxMeshRef.current.instanceMatrix.needsUpdate = true;
+        ribbonDummy.position.copy(dummy.position);
+        ribbonDummy.rotation.copy(dummy.rotation);
+        ribbonDummy.scale.set(s * 1.03, s * 1.03, s * 0.2);
+        ribbonDummy.updateMatrix();
+        ribbonARef.current.setMatrixAt(i, ribbonDummy.matrix);
+
+        ribbonDummy.scale.set(s * 0.2, s * 1.03, s * 1.03);
+        ribbonDummy.updateMatrix();
+        ribbonBRef.current.setMatrixAt(i, ribbonDummy.matrix);
+      }
+
+      boxBodyRef.current.instanceMatrix.needsUpdate = true;
+      ribbonARef.current.instanceMatrix.needsUpdate = true;
+      ribbonBRef.current.instanceMatrix.needsUpdate = true;
     }
 
-    // Update Spheres
-    if (sphereMeshRef.current) {
-        spheres.forEach((data, i) => {
-             let targetX, targetY, targetZ;
+    if (baubleRef.current && baubleCount > 0) {
+      const baubleModeScale =
+        mode === AppMode.TREE ? 1.0 : mode === AppMode.GALAXY ? 1.05 : isQuietBackdropMode ? 0.42 : 0.52;
 
-            if (mode === AppMode.TREE) {
-                targetX = data.treePos.x;
-                targetY = data.treePos.y;
-                targetZ = data.treePos.z;
-            } else {
-                targetX = data.randomPos.x;
-                targetY = data.randomPos.y;
-                targetZ = data.randomPos.z;
-            }
+      for (let i = 0; i < baubles.length; i++) {
+        const b = baubles[i];
+        const target =
+          mode === AppMode.TREE
+            ? b.treePos
+            : mode === AppMode.GALAXY
+            ? b.galaxyPos
+            : mode === AppMode.RING_TEXT
+            ? b.ringPos
+            : b.heartPos;
 
-            if (isShattering) {
-                const explosionScale = 1.0 + (beat * 0.5);
-                targetX += data.explosionDir.x * diffusionCoef * explosionScale;
-                targetY += data.explosionDir.y * diffusionCoef * explosionScale;
-                targetZ += data.explosionDir.z * diffusionCoef * explosionScale;
-            }
+        b.currentPos.lerp(target, speed);
+        dummy.position.copy(b.currentPos);
+        dummy.rotation.set(b.rotation.x, b.rotation.y + t * 0.45, 0);
 
-            // Lerp Position
-            data.currentPos.x += (targetX - data.currentPos.x) * speed;
-            data.currentPos.y += (targetY - data.currentPos.y) * speed;
-            data.currentPos.z += (targetZ - data.currentPos.z) * speed;
-
-            dummy.position.copy(data.currentPos);
-             // Apply slight rotation
-             dummy.rotation.set(
-                data.rotation.x, 
-                data.rotation.y + time * 0.5, 
-                data.rotation.z
-            );
-            
-            // Scale with Beat
-            const s = data.baseScale * (1 + beat * 0.5);
-            dummy.scale.set(s, s, s);
-
-            dummy.updateMatrix();
-            sphereMeshRef.current!.setMatrixAt(i, dummy.matrix);
-        });
-        sphereMeshRef.current.instanceMatrix.needsUpdate = true;
+        const s = b.baseScale * baubleModeScale * (1 + beat * 0.35);
+        dummy.scale.set(s, s, s);
+        dummy.updateMatrix();
+        baubleRef.current.setMatrixAt(i, dummy.matrix);
+      }
+      baubleRef.current.instanceMatrix.needsUpdate = true;
     }
   });
 
+  if (!visible || ornamentCount === 0) return null;
+
   return (
     <group>
-        {/* Gift Boxes */}
-        <instancedMesh key={`boxes-${boxCount}`} ref={boxMeshRef} args={[undefined, undefined, boxCount]}>
+      {boxCount > 0 && (
+        <>
+          <instancedMesh key={`box-body-${boxCount}`} ref={boxBodyRef} args={[undefined, undefined, boxCount]}>
             <boxGeometry args={[1, 1, 1]} />
-            <meshStandardMaterial 
-                metalness={0.6} 
-                roughness={0.2} 
-                envMapIntensity={1.5}
+            <meshStandardMaterial
+              metalness={0.55}
+              roughness={0.22}
+              envMapIntensity={1.8}
+              emissive={theme.auroraA}
+              emissiveIntensity={0.22}
             />
-        </instancedMesh>
+          </instancedMesh>
+          <instancedMesh key={`rib-a-${boxCount}`} ref={ribbonARef} args={[undefined, undefined, boxCount]}>
+            <boxGeometry args={[1, 1, 1]} />
+            <meshStandardMaterial
+              color={theme.ribbonColor}
+              metalness={0.92}
+              roughness={0.14}
+              emissive="#bae6fd"
+              emissiveIntensity={0.35}
+              envMapIntensity={2.2}
+            />
+          </instancedMesh>
+          <instancedMesh key={`rib-b-${boxCount}`} ref={ribbonBRef} args={[undefined, undefined, boxCount]}>
+            <boxGeometry args={[1, 1, 1]} />
+            <meshStandardMaterial
+              color={theme.ribbonColor}
+              metalness={0.92}
+              roughness={0.14}
+              emissive="#bae6fd"
+              emissiveIntensity={0.35}
+              envMapIntensity={2.2}
+            />
+          </instancedMesh>
+        </>
+      )}
 
-        {/* Bells (Spheres) */}
-        <instancedMesh key={`spheres-${bellCount}`} ref={sphereMeshRef} args={[undefined, undefined, bellCount]}>
-            <sphereGeometry args={[0.6, 16, 16]} />
-            <meshStandardMaterial 
-                color={bellColor}
-                metalness={1.0} 
-                roughness={0.1} 
-                envMapIntensity={2}
-            />
+      {baubleCount > 0 && (
+        <instancedMesh key={`bauble-${baubleCount}`} ref={baubleRef} args={[undefined, undefined, baubleCount]}>
+          <icosahedronGeometry args={[0.75, 1]} />
+          <meshStandardMaterial
+            metalness={0.95}
+            roughness={0.08}
+            envMapIntensity={2.4}
+            emissive={theme.ringColor}
+            emissiveIntensity={0.28}
+          />
         </instancedMesh>
+      )}
     </group>
   );
 };

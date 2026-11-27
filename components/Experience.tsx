@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useRef } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { OrbitControls, Stars, Environment, Lightformer } from '@react-three/drei';
 import { EffectComposer, Bloom, Vignette } from '@react-three/postprocessing';
@@ -8,127 +8,195 @@ import Ornaments from './Ornaments';
 import Snowfall from './Snowfall';
 import Ground from './Ground';
 import GarlandLights from './GarlandLights';
-import { AppMode, AudioData, HandData, Gesture, SceneConfig } from '../types';
-import { COLOR_PALETTE } from '../constants';
+import { AppMode, AudioData, HandData, SceneConfig, ThemePalette } from '../types';
 import * as THREE from 'three';
 
 interface Props {
   mode: AppMode;
-  audioData: AudioData;
-  handData: HandData;
+  audioRef: React.MutableRefObject<AudioData>;
+  handRef: React.MutableRefObject<HandData>;
   config: SceneConfig;
+  theme: ThemePalette;
   images: string[];
+  onFpsUpdate?: (fps: number) => void;
+  onPinchGrab?: () => void;
 }
 
-const SceneContent: React.FC<Props & { setHovered: (h: boolean) => void }> = ({ mode, audioData, handData, setHovered, config, images }) => {
-    const rotationGroup = useRef<THREE.Group>(null);
+const SceneContent: React.FC<Props> = ({
+  mode,
+  audioRef,
+  handRef,
+  config,
+  theme,
+  images,
+  onFpsUpdate,
+  onPinchGrab,
+}) => {
+  const rotationGroup = useRef<THREE.Group>(null);
+  const spinYRef = useRef(0);
+  const fpsFramesRef = useRef(0);
+  const fpsLastTimeRef = useRef(performance.now());
 
-    useFrame((state, delta) => {
-        if (rotationGroup.current && mode === AppMode.TREE) {
-             rotationGroup.current.rotation.y += delta * 0.12;
-        }
-    });
+  useFrame((_, delta) => {
+    const dt = Math.min(delta, 0.05);
 
-    return (
-        <group ref={rotationGroup}>
-            <ParticleTree
-                mode={mode}
-                audioData={audioData}
-                handData={handData}
-                count={config.particleCount}
-                color1={config.particleColor1}
-                color2={config.particleColor2}
-            />
-            <Ornaments
-                mode={mode}
-                audioData={audioData}
-                handData={handData}
-                boxCount={config.boxCount}
-                bellCount={config.bellCount}
-                boxColor1={config.boxColor1}
-                boxColor2={config.boxColor2}
-                bellColor={config.bellColor}
-            />
-            <GarlandLights audioData={audioData} />
-            <PhotoGallery handData={handData} setHovered={setHovered} images={images} />
-        </group>
-    )
-}
+    // Lightweight 1-second live FPS reporter for the studio telemetry bar
+    fpsFramesRef.current++;
+    const now = performance.now();
+    if (now - fpsLastTimeRef.current >= 1000) {
+      const fps = Math.round((fpsFramesRef.current * 1000) / (now - fpsLastTimeRef.current));
+      onFpsUpdate?.(fps);
+      fpsFramesRef.current = 0;
+      fpsLastTimeRef.current = now;
+    }
 
-const Experience: React.FC<Props> = ({ mode, audioData, handData, config, images }) => {
-  const [hovered, setHovered] = useState(false);
+    if (!rotationGroup.current) return;
 
-  // 轻量模式：跳过辉光后处理、减少雪花数量
-  const lite = new URLSearchParams(window.location.search).has('lite');
+    const hand = handRef.current;
+    // Pause rotation drift while actively pinching a photo so spotlight stays rock-steady
+    const handSteerX = hand.isPresent && !hand.isPinching ? (hand.x - 0.5) * 1.1 : 0;
+    const handSteerY = hand.isPresent && !hand.isPinching ? (hand.y - 0.5) * 0.42 : 0;
 
-  // Convert hand 2D [0,1] to normalized device coordinates [-1, 1] for cursor
-  const cursorX = (handData.x * 2) - 1;
-  const cursorY = -(handData.y * 2) + 1;
+    if (mode === AppMode.TREE) {
+      spinYRef.current += dt * 0.14;
+      const targetY = spinYRef.current + handSteerX * 0.85;
+      rotationGroup.current.rotation.y = THREE.MathUtils.lerp(rotationGroup.current.rotation.y, targetY, dt * 3.5);
+      rotationGroup.current.rotation.x = THREE.MathUtils.lerp(rotationGroup.current.rotation.x, handSteerY * 0.35, dt * 3.5);
+    } else if (mode === AppMode.GALAXY) {
+      spinYRef.current += dt * 0.09;
+      const targetY = spinYRef.current + handSteerX * 1.45;
+      rotationGroup.current.rotation.y = THREE.MathUtils.lerp(rotationGroup.current.rotation.y, targetY, dt * 3.2);
+      rotationGroup.current.rotation.x = THREE.MathUtils.lerp(rotationGroup.current.rotation.x, handSteerY * 0.62, dt * 3.2);
+    } else {
+      // Front-facing romantic formations (RING_TEXT, HEART, 520, 1314, 5201314)
+      const twoPi = Math.PI * 2;
+      const nearestZero = Math.round(rotationGroup.current.rotation.y / twoPi) * twoPi;
+      spinYRef.current = nearestZero;
+      const targetY = nearestZero + handSteerX * 0.55;
+      const targetX = handSteerY * 0.28;
+      rotationGroup.current.rotation.y = THREE.MathUtils.lerp(rotationGroup.current.rotation.y, targetY, dt * 4.2);
+      rotationGroup.current.rotation.x = THREE.MathUtils.lerp(rotationGroup.current.rotation.x, targetX, dt * 4.2);
+    }
+  });
 
   return (
-    <div className="w-full h-screen relative" style={{ background: COLOR_PALETTE.bg }}>
-        <Canvas
-            camera={{ position: [0, 1.5, 22], fov: 45 }}
-            gl={{ antialias: false, toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.15 }}
-            dpr={[1, 2]}
-        >
-            <color attach="background" args={[COLOR_PALETTE.bg]} />
-            <fog attach="fog" args={[COLOR_PALETTE.bg, 14, 55]} />
+    <group ref={rotationGroup}>
+      <ParticleTree
+        mode={mode}
+        audioRef={audioRef}
+        count={config.particleCount}
+        theme={theme}
+        treeBrightness={config.treeBrightness}
+        nebulaBrightness={config.nebulaBrightness}
+        sparkleIntensity={config.sparkleIntensity}
+      />
+      <Ornaments
+        mode={mode}
+        audioRef={audioRef}
+        ornamentCount={config.ornamentCount}
+        visible={config.showOrnaments}
+        theme={theme}
+      />
+      <GarlandLights mode={mode} audioRef={audioRef} theme={theme} visible={config.showGarland} />
+      <Ground mode={mode} audioRef={audioRef} theme={theme} visible={config.showGroundRings} />
+      <PhotoGallery
+        mode={mode}
+        images={images}
+        theme={theme}
+        handRef={handRef}
+        showPhotoGlow={config.showPhotoGlow}
+        onPinchGrab={onPinchGrab}
+      />
+    </group>
+  );
+};
 
-            <ambientLight intensity={0.4} />
-            {/* Cool moonlight rim from behind-left, warm fill from right */}
-            <directionalLight position={[-12, 14, -8]} intensity={0.5} color="#9fb8ff" />
-            <pointLight position={[10, 4, 10]} intensity={12} distance={40} decay={2} color="#ff9d6b" />
+const Experience: React.FC<Props> = ({
+  mode,
+  audioRef,
+  handRef,
+  config,
+  theme,
+  images,
+  onFpsUpdate,
+  onPinchGrab,
+}) => {
+  const lite = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('lite');
 
-            {/* Procedural environment for metallic reflections — no network fetch needed */}
-            <Environment resolution={256}>
-                <group>
-                    {/* Warm key light */}
-                    <Lightformer intensity={3} position={[0, 5, 9]} scale={[10, 6, 1]} color="#ffd9a0" />
-                    {/* Cool moon fill */}
-                    <Lightformer intensity={1.2} position={[-8, 3, -6]} rotation-y={Math.PI / 3} scale={[6, 4, 1]} color="#8fb4ff" />
-                    {/* Soft top light */}
-                    <Lightformer intensity={0.8} position={[0, 9, 0]} rotation-x={Math.PI / 2} scale={[8, 8, 1]} color="#fff4e0" />
-                    {/* Ground bounce */}
-                    <Lightformer intensity={0.5} position={[0, -6, 0]} rotation-x={-Math.PI / 2} scale={[10, 10, 1]} color="#38507a" />
-                </group>
-            </Environment>
+  return (
+    <div
+      className="w-full h-screen relative"
+      style={{
+        background: `radial-gradient(ellipse at 50% 35%, ${theme.bgGradientTop} 0%, ${theme.bg} 72%, #01030a 100%)`,
+      }}
+    >
+      <Canvas
+        camera={{ position: [0, 0.7, 26.2], fov: 42 }}
+        gl={{ antialias: true, toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.04 }}
+        dpr={[1, 2]}
+      >
+        <color attach="background" args={[theme.bg]} />
+        <fog attach="fog" args={[theme.bg, 22, 62]} />
 
-            <group rotation={[0, -Math.PI / 4, 0]}>
-                <SceneContent mode={mode} audioData={audioData} handData={handData} setHovered={setHovered} config={config} images={images} />
-            </group>
+        <ambientLight intensity={0.42} color="#b8dcff" />
+        <directionalLight position={[-12, 16, 8]} intensity={0.85} color="#cce8ff" />
+        <pointLight position={[10, 6, 12]} intensity={14} distance={45} decay={2} color="#38bdf8" />
+        <pointLight position={[-10, -4, 10]} intensity={8} distance={36} decay={2} color="#6366f1" />
 
-            <Ground />
-            <Snowfall count={lite ? 400 : 1400} />
+        <Environment resolution={256}>
+          <group>
+            <Lightformer intensity={3.2} position={[0, 6, 10]} scale={[12, 6, 1]} color="#dff4ff" />
+            <Lightformer intensity={2.2} position={[-9, 3, -6]} rotation-y={Math.PI / 3} scale={[8, 5, 1]} color="#38bdf8" />
+            <Lightformer intensity={1.8} position={[9, 4, -4]} rotation-y={-Math.PI / 3} scale={[7, 5, 1]} color="#818cf8" />
+            <Lightformer intensity={1.1} position={[0, 10, 0]} rotation-x={Math.PI / 2} scale={[10, 10, 1]} color="#ffffff" />
+            <Lightformer intensity={0.9} position={[0, -7, 0]} rotation-x={-Math.PI / 2} scale={[12, 12, 1]} color="#1e40af" />
+          </group>
+        </Environment>
 
-            <Stars radius={110} depth={50} count={lite ? 1500 : 4000} factor={3.5} saturation={0} fade speed={0.6} />
+        <SceneContent
+          mode={mode}
+          audioRef={audioRef}
+          handRef={handRef}
+          config={config}
+          theme={theme}
+          images={images}
+          onFpsUpdate={onFpsUpdate}
+          onPinchGrab={onPinchGrab}
+        />
 
-            {/* Post Processing */}
-            {!lite && (
-                <EffectComposer disableNormalPass>
-                    <Bloom luminanceThreshold={0.3} mipmapBlur intensity={0.85} radius={0.65} />
-                    <Vignette eskil={false} offset={0.18} darkness={0.85} />
-                </EffectComposer>
-            )}
+        <Snowfall
+          count={lite ? 420 : config.snowCount}
+          theme={theme}
+          showSnow={config.showSnow}
+          nebulaBrightness={config.nebulaBrightness}
+        />
+        <Stars radius={120} depth={55} count={lite ? 1400 : 3800} factor={3.2} saturation={0.15} fade speed={0.45} />
 
-            <OrbitControls
-                enableZoom={true}
-                enablePan={false}
-                enableRotate={true}
-                maxDistance={45}
-                minDistance={8}
-                maxPolarAngle={Math.PI * 0.55}
-                autoRotate={false}
+        {!lite && (
+          <EffectComposer enableNormalPass={false}>
+            <Bloom
+              luminanceThreshold={0.56}
+              mipmapBlur
+              intensity={config.bloomIntensity / 100}
+              radius={0.55}
             />
+            <Vignette eskil={false} offset={0.22} darkness={0.76} />
+          </EffectComposer>
+        )}
 
-            {/* 3D Cursor Helper */}
-            {handData.isPresent && (
-                <mesh position={[cursorX * 10, cursorY * 10, 5]}>
-                    <ringGeometry args={[0.1, 0.12, 32]} />
-                    <meshBasicMaterial color={handData.gesture === Gesture.PINCH ? "#ff5964" : "#ffd98a"} />
-                </mesh>
-            )}
-        </Canvas>
+        <OrbitControls
+          enableZoom={true}
+          enablePan={false}
+          enableRotate={true}
+          maxDistance={42}
+          minDistance={9}
+          maxPolarAngle={Math.PI * 0.62}
+          minPolarAngle={Math.PI * 0.22}
+          dampingFactor={0.06}
+          enableDamping={true}
+          autoRotate={false}
+        />
+      </Canvas>
     </div>
   );
 };

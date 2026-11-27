@@ -1,91 +1,200 @@
-import React, { useState, Suspense, useEffect, useMemo } from 'react';
-import { AppMode, Gesture, HandData, AudioData, SceneConfig } from './types';
+import React, { useState, Suspense, useEffect, useMemo, useRef, useCallback } from 'react';
+import { AppMode, Gesture, HandData, AudioData, SceneConfig, TelemetryData } from './types';
 import Experience from './components/Experience';
 import UIOverlay from './components/UIOverlay';
 import HandController from './components/HandController';
 import AudioHandler from './components/AudioHandler';
 import IntroOverlay from './components/IntroOverlay';
-import { PARTICLE_COUNT, COLOR_PALETTE, GALLERY_IMAGES } from './constants';
+import {
+  THEMES,
+  GALLERY_IMAGES,
+  GESTURE_TO_MODE,
+  GESTURE_TO_DIGIT,
+  LOVE_SEQUENCE,
+  createDefaultConfig,
+} from './constants';
 import { saveImage, deleteImage, loadImages } from './lib/imageStore';
+import {
+  playDigitChime,
+  playFinaleArpeggio,
+  playModeChime,
+  playPinchChime,
+} from './lib/chimeAudio';
 
-const DEFAULT_AUDIO = "audio/christmas-by-ikson.mp3";
-const REMOVED_DEFAULTS_KEY = 'ct_removed_defaults';
+const DEFAULT_AUDIO = 'audio/christmas-by-ikson.mp3';
+const REMOVED_DEFAULTS_KEY = 'ct_removed_defaults_v2';
+const LOVE_MESSAGE_KEY = 'ct_love_message_v1';
 
-/** 轻量模式：?lite=1 时降低粒子与后处理开销，适配低性能设备 */
-const LITE_MODE = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('lite');
+const LITE_MODE =
+  typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('lite');
+
+const SKIP_INTRO =
+  typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('skipIntro');
 
 const App: React.FC = () => {
   const [mode, setMode] = useState<AppMode>(AppMode.TREE);
-  // 开场自动播放默认音乐（有声自动播放被浏览器禁止时，自动降级为静音播放，
-  // 首次点击页面后恢复声音）
+  const [gesture, setGesture] = useState<Gesture>(Gesture.IDLE);
   const [isPlaying, setIsPlaying] = useState(true);
-  // 用户上传的照片（持久化到 IndexedDB，刷新后仍在）
   const [userImages, setUserImages] = useState<{ id: string; url: string }[]>([]);
-  // 被删除的内置示例图
   const [removedDefaults, setRemovedDefaults] = useState<string[]>(() => {
-    try { return JSON.parse(localStorage.getItem(REMOVED_DEFAULTS_KEY) || '[]'); }
-    catch { return []; }
+    try {
+      return JSON.parse(localStorage.getItem(REMOVED_DEFAULTS_KEY) || '[]');
+    } catch {
+      return [];
+    }
   });
 
-  // 启动时从本地数据库恢复用户照片
+  // 5201314 Love Password Interactive Sequence State
+  const [loveLockActive, setLoveLockActive] = useState(false);
+  const [loveLockStep, setLoveLockStep] = useState(0);
+  const [loveUnlocked, setLoveUnlocked] = useState(false);
+  const lastLockTsRef = useRef(0);
+
+  const [telemetry, setTelemetry] = useState<TelemetryData>({ fps: null, latencyMs: null });
+
+  const [config, setConfig] = useState<SceneConfig>(() => {
+    const base = createDefaultConfig(LITE_MODE);
+    try {
+      const savedMsg = localStorage.getItem(LOVE_MESSAGE_KEY);
+      if (savedMsg) base.loveMessage = savedMsg;
+    } catch {}
+    return base;
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LOVE_MESSAGE_KEY, config.loveMessage);
+    } catch {}
+  }, [config.loveMessage]);
+
   useEffect(() => {
     let alive = true;
     loadImages()
-      .then(imgs => {
+      .then((imgs) => {
         if (!alive || imgs.length === 0) return;
-        setUserImages(imgs.map(i => ({ id: i.id, url: URL.createObjectURL(i.blob) })));
+        setUserImages(imgs.map((i) => ({ id: i.id, url: URL.createObjectURL(i.blob) })));
       })
       .catch(() => {});
-    return () => { alive = false; };
+    return () => {
+      alive = false;
+    };
   }, []);
 
-  // 相册 = 用户持久化照片 + 未被删除的内置示例图
-  // 必须 useMemo：本组件随音频数据每帧重渲染，若每次新建数组会导致
-  // PhotoGallery 的 useMemo([images]) 失效、照片位置每帧随机重排（抖动）
-  const galleryImages = useMemo(() => [
-    ...userImages.map(u => u.url),
-    ...GALLERY_IMAGES.filter(g => !removedDefaults.includes(g))
-  ], [userImages, removedDefaults]);
+  const allGalleryImages = useMemo(
+    () => [
+      ...userImages.map((u) => u.url),
+      ...GALLERY_IMAGES.filter((g) => !removedDefaults.includes(g)),
+    ],
+    [userImages, removedDefaults]
+  );
+
+  const visibleGalleryImages = useMemo(
+    () => allGalleryImages.slice(0, Math.max(1, config.photoCount)),
+    [allGalleryImages, config.photoCount]
+  );
+
   const [handTrackingEnabled, setHandTrackingEnabled] = useState(false);
-  const [showIntro, setShowIntro] = useState(true);
-  // 浏览器拦截有声自动播放（true 时开场界面提示点击开声）
+  const [showIntro, setShowIntro] = useState(!SKIP_INTRO);
   const [soundBlocked, setSoundBlocked] = useState(false);
-  // 内置预览等嵌入环境可能以 0×0 视口加载页面且 ResizeObserver 不补发，
-  // 通过轮换 key 强制重挂 3D 场景，让画布在真实尺寸下重新初始化
   const [experienceKey, setExperienceKey] = useState(0);
 
-  // Audio State
   const [audioUrl, setAudioUrl] = useState<string>(DEFAULT_AUDIO);
-  const [audioName, setAudioName] = useState<string>("Christmas by Ikson");
+  const [audioName, setAudioName] = useState<string>('Christmas by Ikson');
 
-  // Scene Configuration State
-  const [config, setConfig] = useState<SceneConfig>({
-    particleCount: LITE_MODE ? 1500 : PARTICLE_COUNT,
-    boxCount: LITE_MODE ? 80 : 220,
-    bellCount: LITE_MODE ? 80 : 220,
-    particleColor1: COLOR_PALETTE.primary,
-    particleColor2: COLOR_PALETTE.secondary,
-    boxColor1: '#b23a48',
-    boxColor2: '#2e6b4f',
-    bellColor: '#f2c14e'
-  });
+  const theme = THEMES[config.theme];
 
-  // Lifted state for audio and hands to share between Canvas and UI
-  const [handData, setHandData] = useState<HandData>({
+  const handRef = useRef<HandData>({
     x: 0.5,
     y: 0.5,
     gesture: Gesture.IDLE,
-    isPresent: false
+    isPresent: false,
+    isPinching: false,
   });
 
-  const [audioData, setAudioData] = useState<AudioData>({
+  const audioRef = useRef<AudioData>({
     averageFrequency: 0,
-    frequencyData: new Uint8Array(0)
+    bassFrequency: 0,
+    frequencyData: new Uint8Array(0),
   });
 
-  // 兜底：个别嵌入环境（如内置预览面板）以 0 尺寸加载页面且 ResizeObserver
-  // 不补发事件。轮询检测窗口与画布尺寸：尺寸异常时先派发 resize，
-  // 仍无效则重挂 3D 场景（最多 5 次），直到画布获得真实视口尺寸。
+  const chimesEnabledRef = useRef(config.enableChimes);
+  useEffect(() => {
+    chimesEnabledRef.current = config.enableChimes;
+  }, [config.enableChimes]);
+
+  const loveLockActiveRef = useRef(loveLockActive);
+  const loveLockStepRef = useRef(loveLockStep);
+  useEffect(() => {
+    loveLockActiveRef.current = loveLockActive;
+    loveLockStepRef.current = loveLockStep;
+  }, [loveLockActive, loveLockStep]);
+
+  const advanceLoveStep = useCallback((stepIdx: number) => {
+    const nextStep = stepIdx + 1;
+    lastLockTsRef.current = performance.now();
+
+    if (nextStep >= LOVE_SEQUENCE.length) {
+      // Grand Finale: 5-2-0-1-3-1-4 complete!
+      setLoveLockStep(LOVE_SEQUENCE.length);
+      setLoveUnlocked(true);
+      setLoveLockActive(false);
+      setMode(AppMode.LOVE_5201314);
+      if (chimesEnabledRef.current) playFinaleArpeggio();
+      return;
+    }
+
+    setLoveLockStep(nextStep);
+    if (chimesEnabledRef.current) playDigitChime(stepIdx);
+
+    // Visual milestone previews during the 5201314 unlock ceremony
+    if (nextStep === 3) {
+      // Completed 5-2-0!
+      setMode(AppMode.LOVE_520);
+    } else if (nextStep === 5) {
+      // Reached 5-2-0-1-3
+      setMode(AppMode.LOVE_1314);
+    }
+  }, []);
+
+  const switchMode = useCallback((nextMode: AppMode) => {
+    setLoveLockActive(false);
+    setMode(nextMode);
+    if (chimesEnabledRef.current) {
+      if (nextMode === AppMode.LOVE_5201314) playFinaleArpeggio();
+      else playModeChime();
+    }
+  }, []);
+
+  const handleToggleLoveLock = useCallback(() => {
+    setLoveLockActive((prev) => {
+      if (!prev) {
+        setLoveLockStep(0);
+        lastLockTsRef.current = 0;
+        if (chimesEnabledRef.current) playModeChime();
+        return true;
+      }
+      return false;
+    });
+  }, []);
+
+  // Keyboard shortcuts 0-7 for instant control even without webcam
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.key === '0') switchMode(AppMode.TREE);
+      else if (e.key === '1') switchMode(AppMode.LOVE_520);
+      else if (e.key === '2') switchMode(AppMode.RING_TEXT);
+      else if (e.key === '3') switchMode(AppMode.LOVE_1314);
+      else if (e.key === '4') switchMode(AppMode.HEART);
+      else if (e.key === '5') switchMode(AppMode.GALAXY);
+      else if (e.key === '6') switchMode(AppMode.LOVE_5201314);
+      else if (e.key === '7') handleToggleLoveLock();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [switchMode, handleToggleLoveLock]);
+
+  // Embedded zero-size canvas safeguard
   useEffect(() => {
     let tries = 0;
     let badStreak = 0;
@@ -96,13 +205,12 @@ const App: React.FC = () => {
       const vh = window.innerHeight;
       const c = document.querySelector('#root canvas') as HTMLCanvasElement | null;
       if (!c || vw === 0 || vh === 0) {
-        if (tries > 240) clearInterval(id); // 最长守 4 分钟
+        if (tries > 180) clearInterval(id);
         return;
       }
       const styleW = parseFloat(getComputedStyle(c).width) || 0;
       const styleH = parseFloat(getComputedStyle(c).height) || 0;
-      const sized = styleW > 301 && styleH > vh * 0.5;
-      if (sized) {
+      if (styleW > 301 && styleH > vh * 0.5) {
         clearInterval(id);
         return;
       }
@@ -110,64 +218,110 @@ const App: React.FC = () => {
       window.dispatchEvent(new Event('resize'));
       if (badStreak >= 3) {
         badStreak = 0;
-        if (remounts < 5) {
+        if (remounts < 4) {
           remounts++;
-          setExperienceKey(k => k + 1);
+          setExperienceKey((k) => k + 1);
         }
       }
-      if (tries > 240) clearInterval(id);
+      if (tries > 180) clearInterval(id);
     }, 1000);
     return () => clearInterval(id);
   }, []);
 
-  // Mouse fallback if hand is not present or just for non-camera users
-  const handleMouseMove = (e: React.MouseEvent) => {
-    if (handData.isPresent && handTrackingEnabled) return; // Priority to camera
+  /**
+   * Central Non-Conflicting Gesture Dispatcher:
+   * - PINCH (👌): Handled purely by PhotoGallery for zooming hovered photo; NEVER triggers modes or password digits.
+   * - LOVE_SIGN (🤟): Starts 5201314 password ceremony (or directly opens LOVE_5201314 once already unlocked).
+   * - In 5201314 Password Mode: Digits 0-5 advance the constellation lock (with 700ms debounce cooldown).
+   * - In Free Exploration Mode: Digits 0-5 map directly to their 6 distinct 3D formations.
+   */
+  const handleGestureChange = useCallback(
+    (nextGesture: Gesture) => {
+      setGesture(nextGesture);
 
-    const x = e.clientX / window.innerWidth;
-    const y = e.clientY / window.innerHeight;
+      if (nextGesture === Gesture.IDLE || nextGesture === Gesture.PINCH) {
+        return;
+      }
 
-    setHandData(prev => ({
-      ...prev,
-      x,
-      y,
-      gesture: e.buttons > 0 ? Gesture.PINCH : Gesture.HOVER,
-      isPresent: true
+      if (nextGesture === Gesture.LOVE_SIGN) {
+        if (loveLockActiveRef.current) {
+          setLoveLockActive(false);
+        } else {
+          setLoveLockStep(0);
+          lastLockTsRef.current = 0;
+          setLoveLockActive(true);
+          if (chimesEnabledRef.current) playModeChime();
+        }
+        return;
+      }
+
+      if (loveLockActiveRef.current) {
+        const now = performance.now();
+        if (now - lastLockTsRef.current < 650) return; // Prevent accidental double-step
+        const digit = GESTURE_TO_DIGIT[nextGesture];
+        const expected = LOVE_SEQUENCE[loveLockStepRef.current];
+        if (digit && digit === expected) {
+          advanceLoveStep(loveLockStepRef.current);
+        }
+        return;
+      }
+
+      const mappedMode = GESTURE_TO_MODE[nextGesture];
+      if (mappedMode) {
+        setMode(mappedMode);
+        if (chimesEnabledRef.current) playModeChime();
+      }
+    },
+    [advanceLoveStep]
+  );
+
+  const handleFpsUpdate = useCallback((fps: number) => {
+    setTelemetry((prev) => (prev.fps === fps ? prev : { ...prev, fps }));
+  }, []);
+
+  const handleLatencyUpdate = useCallback((latencyMs: number) => {
+    setTelemetry((prev) => ({ ...prev, latencyMs }));
+  }, []);
+
+  const handlePinchGrab = useCallback(() => {
+    if (chimesEnabledRef.current) playPinchChime();
+  }, []);
+
+  const handleResetDefaults = useCallback(() => {
+    setConfig((prev) => ({
+      ...createDefaultConfig(LITE_MODE),
+      loveMessage: prev.loveMessage,
     }));
-  };
-
-  const handleMouseLeave = () => {
-    if (handTrackingEnabled && handData.isPresent) return;
-    setHandData(prev => ({ ...prev, isPresent: false, gesture: Gesture.IDLE }));
-  }
+  }, []);
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
-      const files = Array.from(e.target.files).filter(f => f.type.startsWith('image/'));
-      const newItems = await Promise.all(files.map(async (f) => {
-        const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-        // 持久化保存（失败不阻塞展示）
-        await saveImage({ id, name: f.name, blob: f }).catch(() => {});
-        return { id, url: URL.createObjectURL(f) };
-      }));
-      setUserImages(prev => [...prev, ...newItems]);
+      const files = Array.from(e.target.files).filter((f) => f.type.startsWith('image/'));
+      const newItems = await Promise.all(
+        files.map(async (f) => {
+          const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+          await saveImage({ id, name: f.name, blob: f }).catch(() => {});
+          return { id, url: URL.createObjectURL(f) };
+        })
+      );
+      setUserImages((prev) => [...prev, ...newItems]);
+      setConfig((prev) => ({ ...prev, photoCount: Math.max(prev.photoCount, prev.photoCount + newItems.length) }));
     }
-    // 允许连续选择同一文件
     e.target.value = '';
   };
 
   const handleRemoveImage = (url: string) => {
-    const item = userImages.find(u => u.url === url);
+    const item = userImages.find((u) => u.url === url);
     if (item) {
-      // 用户上传的照片：从本地数据库删除并释放内存
       deleteImage(item.id).catch(() => {});
       URL.revokeObjectURL(item.url);
-      setUserImages(prev => prev.filter(u => u.url !== url));
+      setUserImages((prev) => prev.filter((u) => u.url !== url));
     } else {
-      // 内置示例图：记录删除状态，不再显示
-      setRemovedDefaults(prev => {
+      setRemovedDefaults((prev) => {
         const next = [...prev, url];
-        try { localStorage.setItem(REMOVED_DEFAULTS_KEY, JSON.stringify(next)); } catch {}
+        try {
+          localStorage.setItem(REMOVED_DEFAULTS_KEY, JSON.stringify(next));
+        } catch {}
         return next;
       });
     }
@@ -175,35 +329,29 @@ const App: React.FC = () => {
 
   const handleAudioUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
-        const file = e.target.files[0];
-        const newUrl = URL.createObjectURL(file);
-        setAudioUrl(newUrl);
-        setAudioName(file.name);
-        setIsPlaying(true);
+      const file = e.target.files[0];
+      setAudioUrl(URL.createObjectURL(file));
+      setAudioName(file.name);
+      setIsPlaying(true);
     }
   };
 
   return (
-    <div
-        className="w-full h-screen text-white overflow-hidden relative"
-        style={{ background: COLOR_PALETTE.bg }}
-        onMouseMove={handleMouseMove}
-        onMouseLeave={handleMouseLeave}
-        onMouseDown={() => !handTrackingEnabled && setHandData(prev => ({ ...prev, gesture: Gesture.PINCH }))}
-        onMouseUp={() => !handTrackingEnabled && setHandData(prev => ({ ...prev, gesture: Gesture.HOVER }))}
-    >
-
+    <div className="w-full h-screen text-white overflow-hidden relative" style={{ background: theme.bg }}>
       <UIOverlay
         mode={mode}
-        setMode={setMode}
-        gesture={handData.gesture}
+        setMode={switchMode}
+        gesture={gesture}
+        handRef={handRef}
         isPlaying={isPlaying}
         setIsPlaying={setIsPlaying}
-        handData={handData}
         config={config}
         setConfig={setConfig}
+        onResetDefaults={handleResetDefaults}
+        theme={theme}
+        telemetry={telemetry}
         onImageUpload={handleImageUpload}
-        galleryImages={galleryImages}
+        galleryImages={allGalleryImages}
         onRemoveImage={handleRemoveImage}
         audioName={audioName}
         onAudioUpload={handleAudioUpload}
@@ -212,42 +360,65 @@ const App: React.FC = () => {
           const next = !handTrackingEnabled;
           setHandTrackingEnabled(next);
           if (!next) {
-            setHandData({ x: 0.5, y: 0.5, gesture: Gesture.IDLE, isPresent: false });
+            handRef.current.isPresent = false;
+            handRef.current.isPinching = false;
+            setGesture(Gesture.IDLE);
+            setTelemetry((prev) => ({ ...prev, latencyMs: null }));
           }
         }}
+        loveLockActive={loveLockActive}
+        loveLockStep={loveLockStep}
+        loveUnlocked={loveUnlocked}
+        onToggleLoveLock={handleToggleLoveLock}
+        onManualLockStep={() => advanceLoveStep(loveLockStep)}
       />
 
       <AudioHandler
         isPlaying={isPlaying}
         audioUrl={audioUrl}
-        onAudioUpdate={setAudioData}
+        audioRef={audioRef}
         onAutoplayBlocked={() => setSoundBlocked(true)}
       />
 
       {handTrackingEnabled && (
         <HandController
-          onHandUpdate={setHandData}
+          handRef={handRef}
+          onGestureChange={handleGestureChange}
+          onLatencyUpdate={handleLatencyUpdate}
+          cameraScale={config.cameraScale}
           showCamera={true}
         />
       )}
 
-      <Suspense fallback={
-        <div className="absolute inset-0 flex items-center justify-center font-display italic text-lg tracking-widest animate-pulse"
-             style={{ color: COLOR_PALETTE.primary }}>
-            Lighting up the Christmas Tree...
-        </div>
-      }>
+      <Suspense
+        fallback={
+          <div
+            className="absolute inset-0 flex items-center justify-center font-display italic text-lg tracking-widest animate-pulse"
+            style={{ color: theme.uiAccent }}
+          >
+            Lighting up the Sapphire Starlight Tree...
+          </div>
+        }
+      >
         <Experience
-            key={experienceKey}
-            mode={mode}
-            audioData={audioData}
-            handData={handData}
-            config={config}
-            images={galleryImages}
+          key={experienceKey}
+          mode={mode}
+          audioRef={audioRef}
+          handRef={handRef}
+          config={config}
+          theme={theme}
+          images={visibleGalleryImages}
+          onFpsUpdate={handleFpsUpdate}
+          onPinchGrab={handlePinchGrab}
         />
       </Suspense>
 
-      {showIntro && <IntroOverlay onFinished={() => setShowIntro(false)} soundBlocked={soundBlocked} />}
+      {showIntro && (
+        <IntroOverlay
+          onFinished={() => setShowIntro(false)}
+          soundBlocked={soundBlocked}
+        />
+      )}
     </div>
   );
 };

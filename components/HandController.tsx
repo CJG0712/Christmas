@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Webcam from 'react-webcam';
 import { Gesture, HandData } from '../types';
-import { Camera, ChevronUp, ChevronDown, Activity } from 'lucide-react';
+import { GESTURE_LABEL_CN } from '../constants';
+import { classifyHandGesture } from '../lib/gestureClassifier';
 
-// We need to declare global types for the locally loaded scripts
 declare global {
   interface Window {
     Hands: any;
@@ -12,7 +12,10 @@ declare global {
 }
 
 interface Props {
-  onHandUpdate: (data: HandData) => void;
+  handRef: React.MutableRefObject<HandData>;
+  onGestureChange: (gesture: Gesture) => void;
+  onLatencyUpdate?: (ms: number) => void;
+  cameraScale: number; // 60 - 160 (%)
   showCamera: boolean;
 }
 
@@ -37,31 +40,43 @@ const loadScript = (src: string): Promise<void> => {
   });
 };
 
-const HandController: React.FC<Props> = ({ onHandUpdate, showCamera }) => {
+const HandController: React.FC<Props> = ({
+  handRef,
+  onGestureChange,
+  onLatencyUpdate,
+  cameraScale,
+  showCamera,
+}) => {
   const webcamRef = useRef<Webcam>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
-  const [isExpanded, setIsExpanded] = useState(false);
+  const [detectedGesture, setDetectedGesture] = useState<Gesture>(Gesture.IDLE);
 
-  // Use a ref for hysteresis state to persist across animation frames without re-triggering effects
+  const candidateRef = useRef<Gesture>(Gesture.IDLE);
+  const candidateFramesRef = useRef(0);
+  const committedGestureRef = useRef<Gesture>(Gesture.IDLE);
   const isPinchingRef = useRef(false);
+  const lastSendTsRef = useRef(0);
 
   useEffect(() => {
     let hands: any = null;
     let pumpId: number | null = null;
     let cancelled = false;
 
-    // 诊断探针：可在控制台读取 window.__gestureDiag 定位识别问题
     const diag = { frames: 0, results: 0, noHand: 0, sendErrors: 0, lastError: '' };
     (window as any).__gestureDiag = diag;
 
     const onResults = (results: any) => {
       diag.results++;
+      if (lastSendTsRef.current > 0) {
+        const ms = Math.max(1, Math.round(performance.now() - lastSendTsRef.current));
+        onLatencyUpdate?.(ms);
+      }
       if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) diag.noHand++;
+
       if (canvasRef.current && webcamRef.current && webcamRef.current.video) {
         const videoWidth = webcamRef.current.video.videoWidth;
         const videoHeight = webcamRef.current.video.videoHeight;
-
         canvasRef.current.width = videoWidth;
         canvasRef.current.height = videoHeight;
 
@@ -72,96 +87,68 @@ const HandController: React.FC<Props> = ({ onHandUpdate, showCamera }) => {
 
           if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
             const landmarks = results.multiHandLandmarks[0];
+            const drawingUtils = window as any;
 
-            // Draw connectors and landmarks
-            const drawingUtils = (window as any); // Access drawing utils from global scope if available
+            canvasCtx.translate(videoWidth, 0);
+            canvasCtx.scale(-1, 1);
             if (drawingUtils.drawConnectors && drawingUtils.drawLandmarks) {
-               drawingUtils.drawConnectors(canvasCtx, landmarks, (window as any).HAND_CONNECTIONS, {color: '#00FF00', lineWidth: 2});
-               drawingUtils.drawLandmarks(canvasCtx, landmarks, {color: '#FF0000', lineWidth: 1});
+              drawingUtils.drawConnectors(canvasCtx, landmarks, drawingUtils.HAND_CONNECTIONS, {
+                color: isPinchingRef.current ? '#f472b6' : '#7dd3fc',
+                lineWidth: 2,
+              });
+              drawingUtils.drawLandmarks(canvasCtx, landmarks, {
+                color: '#f0f9ff',
+                lineWidth: 1,
+                radius: 2.5,
+              });
             }
 
-            // --- GESTURE LOGIC START ---
+            const result = classifyHandGesture(landmarks, isPinchingRef.current);
+            isPinchingRef.current = result.isPinching;
 
-            // 0: Wrist
-            // 4: Thumb Tip, 8: Index Tip
-            const wrist = landmarks[0];
-            const thumbTip = landmarks[4];
-            const indexTip = landmarks[8];
+            if (result.gesture !== null) {
+              if (result.gesture === candidateRef.current) {
+                candidateFramesRef.current++;
+              } else {
+                candidateRef.current = result.gesture;
+                candidateFramesRef.current = 1;
+              }
 
-            // 1. CALCULATE METRICS
-
-            // Average distance from wrist to all 5 fingertips (for Open/Fist detection)
-            const tips = [4, 8, 12, 16, 20];
-            let totalTipDist = 0;
-            for (const tipIdx of tips) {
-                const tip = landmarks[tipIdx];
-                totalTipDist += Math.hypot(tip.x - wrist.x, tip.y - wrist.y);
-            }
-            const avgTipDist = totalTipDist / 5;
-
-            // Pinch distance (Thumb to Index)
-            const pinchDist = Math.hypot(thumbTip.x - indexTip.x, thumbTip.y - indexTip.y);
-
-            // 2. UPDATE STATE WITH HYSTERESIS
-
-            // PINCH STATE
-            let isPinching = isPinchingRef.current;
-            if (isPinching) {
-                if (pinchDist > 0.15) isPinching = false;
-            } else {
-                if (pinchDist < 0.08) isPinching = true;
-            }
-            isPinchingRef.current = isPinching;
-
-            // OTHER STATES
-            const isOpen = avgTipDist > 0.28;
-            const isFist = avgTipDist < 0.16; // Threshold for closed hand
-
-            // 3. DETERMINE FINAL GESTURE
-            let currentGesture = Gesture.HOVER;
-
-            if (isFist) {
-                // Priority 1: Fist (Closed) -> Force HOVER (Original Tree)
-                // This overrides PINCH even if thumb/index are close in the fist
-                currentGesture = Gesture.HOVER;
-            } else if (isPinching) {
-                // Priority 2: Pinch -> PINCH (Explode)
-                currentGesture = Gesture.PINCH;
-            } else if (isOpen) {
-                // Priority 3: Open -> OPEN (Explode)
-                currentGesture = Gesture.OPEN;
-            } else {
-                // Default
-                currentGesture = Gesture.HOVER;
+              // Fast 2-frame lock for PINCH photo grab; strict 4-frame stability for mode/digit switching
+              const requiredFrames = result.gesture === Gesture.PINCH ? 2 : 4;
+              if (
+                candidateFramesRef.current >= requiredFrames &&
+                result.gesture !== committedGestureRef.current
+              ) {
+                committedGestureRef.current = result.gesture;
+                setDetectedGesture(result.gesture);
+                onGestureChange(result.gesture);
+              }
             }
 
-            // --- GESTURE LOGIC END ---
-
-            // Invert X because webcam is mirrored
-            const normalizedX = 1 - indexTip.x;
-            const normalizedY = indexTip.y;
-
-            onHandUpdate({
-              x: normalizedX,
-              y: normalizedY,
-              gesture: currentGesture,
-              isPresent: true
-            });
-
+            // Use index tip when pinching/aiming for photo precision; palm center otherwise
+            const anchor = result.isPinching ? landmarks[8] : landmarks[9];
+            handRef.current.x = 1 - anchor.x;
+            handRef.current.y = anchor.y;
+            handRef.current.gesture = committedGestureRef.current;
+            handRef.current.isPinching = result.isPinching;
+            handRef.current.isPresent = true;
           } else {
-            // Reset pinch state if hand is lost
+            candidateFramesRef.current = 0;
             isPinchingRef.current = false;
-            onHandUpdate({ x: 0.5, y: 0.5, gesture: Gesture.IDLE, isPresent: false });
+            handRef.current.isPresent = false;
+            handRef.current.isPinching = false;
+            if (committedGestureRef.current !== Gesture.IDLE) {
+              committedGestureRef.current = Gesture.IDLE;
+              setDetectedGesture(Gesture.IDLE);
+              onGestureChange(Gesture.IDLE);
+            }
           }
           canvasCtx.restore();
         }
       }
     };
 
-    // 自研帧泵：从 react-webcam 已就绪的视频流按「新帧」驱动识别。
-    // 不用 camera_utils 的 Camera：它会再申请一次摄像头并依赖 requestAnimationFrame，
-    // 桌面端窗口被遮挡时 rAF 会被浏览器节流/暂停，导致视频有画面但识别永远不跑。
-    // setInterval 在可见页面正常触发，且复用现有视频流，不再二次申请摄像头。
     const startPump = (): Promise<void> => {
       return new Promise((resolve, reject) => {
         const waitVideo = (n: number) => {
@@ -174,53 +161,48 @@ const HandController: React.FC<Props> = ({ onHandUpdate, showCamera }) => {
               if (cancelled) return;
               const v = webcamRef.current && webcamRef.current.video;
               if (!v || !hands || v.paused || v.readyState < 2 || sending) return;
-              if (v.currentTime === lastTime) return; // 没有新帧
+              if (v.currentTime === lastTime) return;
               lastTime = v.currentTime;
               sending = true;
               diag.frames++;
+              lastSendTsRef.current = performance.now();
               try {
                 await hands.send({ image: v });
               } catch (e: any) {
                 diag.sendErrors++;
                 diag.lastError = String((e && e.message) || e).slice(0, 200);
-                if (diag.sendErrors === 1) console.error('hands.send() failed:', e);
               } finally {
                 sending = false;
               }
-            }, 120);
+            }, 95);
             if (!cancelled) setStatus('ready');
             resolve();
           } else if (n > 0) {
-            setTimeout(() => waitVideo(n - 1), 500);
+            setTimeout(() => waitVideo(n - 1), 450);
           } else {
             reject(new Error('Camera video not ready'));
           }
         };
-        waitVideo(20);
+        waitVideo(22);
       });
     };
 
     const loadMediaPipe = async () => {
       try {
-        // Load all MediaPipe scripts locally (bundled into public/mediapipe)
         await Promise.all(MEDIAPIPE_SCRIPTS.map(loadScript));
         if (cancelled) return;
+        if (!(window as any).Hands) throw new Error('MediaPipe globals missing');
 
-        if (!(window as any).Hands) {
-          throw new Error('MediaPipe globals missing');
-        }
-
-        hands = new (window as any).Hands({ locateFile: (file: string) => 'mediapipe/hands/' + file });
-
+        hands = new (window as any).Hands({
+          locateFile: (file: string) => 'mediapipe/hands/' + file,
+        });
         hands.setOptions({
           maxNumHands: 1,
           modelComplexity: 1,
-          minDetectionConfidence: 0.5,
-          minTrackingConfidence: 0.5
+          minDetectionConfidence: 0.58,
+          minTrackingConfidence: 0.58,
         });
-
         hands.onResults(onResults);
-
         await startPump();
       } catch (err) {
         if (!cancelled) {
@@ -236,62 +218,70 @@ const HandController: React.FC<Props> = ({ onHandUpdate, showCamera }) => {
       cancelled = true;
       if (pumpId !== null) window.clearInterval(pumpId);
       if (hands) hands.close();
+      handRef.current.isPresent = false;
+      handRef.current.isPinching = false;
     };
-  }, [onHandUpdate, showCamera]);
+  }, [handRef, onGestureChange, onLatencyUpdate, showCamera]);
 
   if (!showCamera) return null;
 
+  const baseW = 240;
+  const baseH = 156;
+  const widthPx = Math.round((baseW * cameraScale) / 100);
+  const heightPx = Math.round((baseH * cameraScale) / 100);
+
   return (
-    <div className="fixed bottom-4 right-4 z-50 flex flex-col items-end gap-2">
-
-        {/* Collapsible Video Container */}
-        <div className={`
-            relative overflow-hidden bg-black/90 border border-amber-400/40 rounded-lg transition-all duration-300 origin-bottom-right shadow-[0_0_20px_rgba(255,200,80,0.15)]
-            ${isExpanded ? 'w-48 h-36 opacity-100 mb-0' : 'w-0 h-0 opacity-0 mb-0 pointer-events-none'}
-        `}>
-            {/* 加载中/失败提示层；视频元素始终保持挂载，否则摄像头永远等不到视频流 */}
-            {status !== 'ready' && (
-                 <div className="absolute inset-0 z-10 flex flex-col items-center justify-center text-xs text-amber-300/90 font-mono gap-1">
-                    <span>{status === 'loading' ? '手势引擎加载中' : '摄像头不可用'}</span>
-                    <span className="text-[9px] text-amber-400/50 tracking-widest">{status === 'loading' ? 'LOADING' : 'SIGNAL LOST'}</span>
-                </div>
-            )}
-            <Webcam
-                ref={webcamRef}
-                audio={false}
-                mirrored={true}
-                className="absolute top-0 left-0 w-full h-full object-cover opacity-60"
-                width={320}
-                height={240}
-            />
-            <canvas
-                ref={canvasRef}
-                className="absolute top-0 left-0 w-full h-full object-cover"
-            />
-            {status === 'ready' && (
-                     <div className="absolute bottom-1 right-2 text-[8px] text-amber-400/90 font-mono tracking-widest">
-                        手势识别中
-                    </div>
-            )}
-        </div>
-
-        {/* Toggle Button */}
-        <button
-            onClick={() => setIsExpanded(!isExpanded)}
-            className={`
-                flex items-center gap-2 px-3 py-2 rounded-full border backdrop-blur-md transition-all duration-300
-                ${isExpanded
-                    ? 'bg-amber-900/40 border-amber-400 text-amber-300'
-                    : 'bg-black/60 border-amber-400/30 text-amber-200/80 hover:text-amber-300 hover:border-amber-400/70'}
-            `}
-        >
-            <div className={`w-2 h-2 rounded-full ${status === 'error' ? 'bg-red-500' : status === 'loading' ? 'bg-amber-400 animate-pulse' : 'bg-green-500 animate-pulse'}`}></div>
-            <Camera size={14} />
-            <span className="text-[10px] font-mono tracking-wider font-bold">
-                {status === 'loading' ? '手势引擎加载中…' : status === 'error' ? '手势引擎加载失败' : (isExpanded ? '收起画面' : '手势画面')}
+    <div className="fixed bottom-16 left-5 z-40 pointer-events-auto">
+      <div
+        className="relative overflow-hidden rounded-2xl transition-all duration-200"
+        style={{
+          width: `${widthPx}px`,
+          height: `${heightPx}px`,
+          background: 'rgba(4, 10, 26, 0.9)',
+          border: '1px solid rgba(147, 213, 255, 0.34)',
+          boxShadow: '0 14px 36px rgba(1, 4, 16, 0.72), 0 0 22px rgba(56, 189, 248, 0.14)',
+        }}
+      >
+        {status !== 'ready' && (
+          <div className="absolute inset-0 z-10 flex flex-col items-center justify-center text-xs text-sky-200/85 gap-1 px-3 text-center">
+            <span>{status === 'loading' ? '正在启动本地手势引擎…' : '未检测到可用摄像头'}</span>
+            <span className="text-[10px] text-sky-300/50">
+              {status === 'loading' ? '纯本地运行，画面不上传' : '可用底部按钮或键盘 0–7 体验'}
             </span>
-            {isExpanded ? <ChevronDown size={12} /> : <ChevronUp size={12} />}
-        </button>
+          </div>
+        )}
+        <Webcam
+          ref={webcamRef}
+          audio={false}
+          mirrored={true}
+          className="absolute top-0 left-0 w-full h-full object-cover opacity-65"
+          width={320}
+          height={240}
+        />
+        <canvas ref={canvasRef} className="absolute top-0 left-0 w-full h-full object-cover" />
+
+        <div
+          className="absolute bottom-2 left-2 right-2 px-2.5 py-1 rounded-full text-[10px] flex items-center justify-between text-sky-100/90 backdrop-blur-md"
+          style={{
+            background: 'rgba(5, 13, 32, 0.72)',
+            border: '1px solid rgba(147, 213, 255, 0.22)',
+          }}
+        >
+          <span className="flex items-center gap-1.5">
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                status === 'error'
+                  ? 'bg-rose-400'
+                  : status === 'loading'
+                  ? 'bg-sky-300 animate-pulse'
+                  : 'bg-cyan-300 animate-pulse'
+              }`}
+            />
+            {GESTURE_LABEL_CN[detectedGesture]}
+          </span>
+          <span className="text-sky-300/60">{cameraScale}%</span>
+        </div>
+      </div>
     </div>
   );
 };
