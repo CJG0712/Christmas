@@ -7,7 +7,12 @@ import { AppMode, AudioData, ThemePalette } from '../types';
 interface Props {
   mode: AppMode;
   audioRef: React.MutableRefObject<AudioData>;
-  ornamentCount: number;
+  boxCount: number;
+  baubleCount: number;
+  boxColor1: string;
+  boxColor2: string;
+  ribbonColor: string;
+  baubleColor: string;
   visible: boolean;
   theme: ThemePalette;
 }
@@ -25,10 +30,21 @@ interface OrnamentItem {
   isPedestalGift?: boolean;
 }
 
-const Ornaments: React.FC<Props> = ({ mode, audioRef, ornamentCount, visible, theme }) => {
-  const boxCount = Math.max(0, Math.round(ornamentCount * 0.42));
-  const baubleCount = Math.max(0, ornamentCount - boxCount);
-
+/**
+ * Independent Luxury Gift Boxes (with metallic satin cross-ribbons) & Faceted Crystal Baubles
+ */
+const Ornaments: React.FC<Props> = ({
+  mode,
+  audioRef,
+  boxCount,
+  baubleCount,
+  boxColor1,
+  boxColor2,
+  ribbonColor,
+  baubleColor,
+  visible,
+  theme,
+}) => {
   const boxBodyRef = useRef<THREE.InstancedMesh>(null);
   const ribbonARef = useRef<THREE.InstancedMesh>(null);
   const ribbonBRef = useRef<THREE.InstancedMesh>(null);
@@ -39,46 +55,46 @@ const Ornaments: React.FC<Props> = ({ mode, audioRef, ornamentCount, visible, th
 
   const boxes = useMemo<OrnamentItem[]>(() => {
     const groundY = -TREE_HEIGHT / 2;
-    const pedestalQuota = Math.min(26, Math.floor(boxCount * 0.36));
+    const pedestalQuota = Math.min(20, Math.round(boxCount * 0.52));
     return Array.from({ length: boxCount }).map((_, idx) => {
       const isPedestalGift = idx < pedestalQuota;
       let treePos: THREE.Vector3;
       let baseScale: number;
 
       if (isPedestalGift) {
-        const angle = (idx / Math.max(pedestalQuota, 1)) * Math.PI * 2 + (idx % 2) * 0.14;
-        const ringLayer = idx % 3;
-        const r = TREE_RADIUS_BASE * (0.42 + ringLayer * 0.24) + (Math.random() - 0.5) * 0.45;
-        baseScale = 0.55 + Math.random() * 0.45;
-        treePos = new THREE.Vector3(Math.cos(angle) * r, groundY + baseScale * 0.42 - 0.15, Math.sin(angle) * r);
+        const angle = (idx / Math.max(pedestalQuota, 1)) * Math.PI * 2 + (idx % 2) * 0.16;
+        const ringLayer = idx % 2;
+        const r = TREE_RADIUS_BASE * (0.56 + ringLayer * 0.28) + (Math.random() - 0.5) * 0.4;
+        baseScale = 0.52 + Math.random() * 0.42;
+        treePos = new THREE.Vector3(Math.cos(angle) * r, groundY + baseScale * 0.42 - 0.14, Math.sin(angle) * r);
       } else {
-        const h = Math.random() * (TREE_HEIGHT * 0.84) - TREE_HEIGHT / 2 + 0.5;
+        const h = Math.random() * (TREE_HEIGHT * 0.78) - TREE_HEIGHT / 2 + 0.6;
         const ratio = (h + TREE_HEIGHT / 2) / TREE_HEIGHT;
         const maxR = (1 - ratio) * TREE_RADIUS_BASE;
-        const r = maxR * (0.68 + Math.random() * 0.34);
+        const r = maxR * (0.72 + Math.random() * 0.28);
         const angle = Math.random() * Math.PI * 2;
-        baseScale = 0.26 + Math.random() * 0.24;
+        baseScale = 0.28 + Math.random() * 0.22;
         treePos = new THREE.Vector3(Math.cos(angle) * r, h, Math.sin(angle) * r);
       }
 
       const gAngle = Math.random() * Math.PI * 2;
-      const gRadius = 2.5 + Math.random() * 12.5;
-      const galaxyPos = new THREE.Vector3(Math.cos(gAngle) * gRadius, (Math.random() - 0.5) * 7.5, Math.sin(gAngle) * gRadius);
+      const gRadius = 3.2 + Math.random() * 12.2;
+      const galaxyPos = new THREE.Vector3(Math.cos(gAngle) * gRadius, (Math.random() - 0.5) * 7.2, Math.sin(gAngle) * gRadius);
 
       const rAngle = (idx / Math.max(boxCount, 1)) * Math.PI * 2;
-      const rRadius = 12.6 + (Math.random() - 0.5) * 2.6;
+      const rRadius = 13.0 + (Math.random() - 0.5) * 2.4;
       const ringPos = new THREE.Vector3(
         Math.cos(rAngle) * rRadius,
-        (Math.random() - 0.5) * 3.4,
+        (Math.random() - 0.5) * 3.2,
         Math.sin(rAngle) * rRadius * 0.65 - 2.8
       );
 
       const hAngle = Math.random() * Math.PI * 2;
-      const hRadius = 12.0 + Math.random() * 6.5;
+      const hRadius = 12.2 + Math.random() * 6.5;
       const heartPos = new THREE.Vector3(
         Math.cos(hAngle) * hRadius,
         (Math.random() - 0.5) * 9.0 + 1.0,
-        -6.8 - Math.random() * 6.0
+        -7.0 - Math.random() * 6.0
       );
 
       return {
@@ -87,7 +103,7 @@ const Ornaments: React.FC<Props> = ({ mode, audioRef, ornamentCount, visible, th
         ringPos,
         heartPos,
         currentPos: treePos.clone(),
-        type: idx % 3,
+        type: idx % 2,
         baseScale,
         rotation: isPedestalGift
           ? new THREE.Euler(0, Math.random() * Math.PI * 2, 0)
@@ -100,32 +116,32 @@ const Ornaments: React.FC<Props> = ({ mode, audioRef, ornamentCount, visible, th
 
   const baubles = useMemo<OrnamentItem[]>(() => {
     return Array.from({ length: baubleCount }).map((_, idx) => {
-      const h = Math.random() * (TREE_HEIGHT * 0.9) - TREE_HEIGHT / 2 + 0.3;
+      const h = Math.random() * (TREE_HEIGHT * 0.88) - TREE_HEIGHT / 2 + 0.35;
       const ratio = (h + TREE_HEIGHT / 2) / TREE_HEIGHT;
       const maxR = (1 - ratio) * TREE_RADIUS_BASE;
-      const r = maxR * (0.72 + Math.random() * 0.32);
+      const r = maxR * (0.76 + Math.random() * 0.28);
       const angle = Math.random() * Math.PI * 2;
 
       const treePos = new THREE.Vector3(Math.cos(angle) * r, h, Math.sin(angle) * r);
 
       const gAngle = Math.random() * Math.PI * 2;
-      const gRadius = 1.8 + Math.random() * 13.5;
-      const galaxyPos = new THREE.Vector3(Math.cos(gAngle) * gRadius, (Math.random() - 0.5) * 8.5, Math.sin(gAngle) * gRadius);
+      const gRadius = 2.2 + Math.random() * 13.5;
+      const galaxyPos = new THREE.Vector3(Math.cos(gAngle) * gRadius, (Math.random() - 0.5) * 8.2, Math.sin(gAngle) * gRadius);
 
       const rAngle = (idx / Math.max(baubleCount, 1)) * Math.PI * 2;
-      const rRadius = 11.4 + (Math.random() - 0.5) * 2.8;
+      const rRadius = 11.8 + (Math.random() - 0.5) * 2.8;
       const ringPos = new THREE.Vector3(
         Math.cos(rAngle) * rRadius,
-        (Math.random() - 0.5) * 3.2,
+        (Math.random() - 0.5) * 3.0,
         Math.sin(rAngle) * rRadius * 0.65 - 2.4
       );
 
       const hAngle = Math.random() * Math.PI * 2;
-      const hRadius = 10.5 + Math.random() * 7.0;
+      const hRadius = 10.8 + Math.random() * 7.0;
       const heartPos = new THREE.Vector3(
         Math.cos(hAngle) * hRadius,
         (Math.random() - 0.5) * 9.0 + 1.5,
-        -5.8 - Math.random() * 6.5
+        -6.0 - Math.random() * 6.5
       );
 
       return {
@@ -135,7 +151,7 @@ const Ornaments: React.FC<Props> = ({ mode, audioRef, ornamentCount, visible, th
         heartPos,
         currentPos: treePos.clone(),
         type: idx % 3,
-        baseScale: 0.14 + Math.random() * 0.16,
+        baseScale: 0.16 + Math.random() * 0.15,
         rotation: new THREE.Euler(Math.random() * Math.PI, Math.random() * Math.PI, 0),
         orbitSpeed: 0.18 + Math.random() * 0.3,
       };
@@ -144,27 +160,26 @@ const Ornaments: React.FC<Props> = ({ mode, audioRef, ornamentCount, visible, th
 
   useLayoutEffect(() => {
     if (boxBodyRef.current) {
-      const c1 = new THREE.Color(theme.boxColor1);
-      const c2 = new THREE.Color(theme.boxColor2);
-      const c3 = new THREE.Color(theme.particleAccent);
+      const c1 = new THREE.Color(boxColor1);
+      const c2 = new THREE.Color(boxColor2);
       boxes.forEach((b, i) => {
-        boxBodyRef.current!.setColorAt(i, b.type === 0 ? c1 : b.type === 1 ? c2 : c3);
+        boxBodyRef.current!.setColorAt(i, b.type === 0 ? c1 : c2);
       });
       if (boxBodyRef.current.instanceColor) boxBodyRef.current.instanceColor.needsUpdate = true;
     }
-  }, [boxes, theme]);
+  }, [boxes, boxColor1, boxColor2]);
 
   useLayoutEffect(() => {
     if (baubleRef.current) {
-      const c1 = new THREE.Color(theme.baubleColor);
-      const c2 = new THREE.Color('#ffffff');
-      const c3 = new THREE.Color(theme.ringColor);
+      const main = new THREE.Color(baubleColor);
+      const pearl = main.clone().lerp(new THREE.Color('#ffffff'), 0.45);
+      const deep = main.clone().lerp(new THREE.Color(theme.particleMid), 0.35);
       baubles.forEach((b, i) => {
-        baubleRef.current!.setColorAt(i, b.type === 0 ? c1 : b.type === 1 ? c2 : c3);
+        baubleRef.current!.setColorAt(i, b.type === 0 ? main : b.type === 1 ? pearl : deep);
       });
       if (baubleRef.current.instanceColor) baubleRef.current.instanceColor.needsUpdate = true;
     }
-  }, [baubles, theme]);
+  }, [baubles, baubleColor, theme.particleMid]);
 
   useFrame((state, delta) => {
     if (!visible) return;
@@ -181,7 +196,7 @@ const Ornaments: React.FC<Props> = ({ mode, audioRef, ornamentCount, visible, th
 
     if (boxBodyRef.current && ribbonARef.current && ribbonBRef.current && boxCount > 0) {
       const modeScaleFactor =
-        mode === AppMode.TREE ? 1.0 : mode === AppMode.GALAXY ? 1.12 : mode === AppMode.RING_TEXT ? 0.52 : 0.38;
+        mode === AppMode.TREE ? 1.0 : mode === AppMode.GALAXY ? 1.12 : mode === AppMode.RING_TEXT ? 0.5 : 0.36;
 
       for (let i = 0; i < boxes.length; i++) {
         const b = boxes[i];
@@ -206,7 +221,7 @@ const Ornaments: React.FC<Props> = ({ mode, audioRef, ornamentCount, visible, th
           dummy.rotation.set(b.rotation.x + t * 0.18, b.rotation.y + t * 0.24, b.rotation.z);
         }
 
-        const s = b.baseScale * modeScaleFactor * (1 + beat * 0.24);
+        const s = b.baseScale * modeScaleFactor * (1 + beat * 0.22);
         dummy.scale.set(s, s, s);
         dummy.updateMatrix();
         boxBodyRef.current.setMatrixAt(i, dummy.matrix);
@@ -229,7 +244,7 @@ const Ornaments: React.FC<Props> = ({ mode, audioRef, ornamentCount, visible, th
 
     if (baubleRef.current && baubleCount > 0) {
       const baubleModeScale =
-        mode === AppMode.TREE ? 1.0 : mode === AppMode.GALAXY ? 1.05 : isQuietBackdropMode ? 0.42 : 0.52;
+        mode === AppMode.TREE ? 1.0 : mode === AppMode.GALAXY ? 1.04 : isQuietBackdropMode ? 0.42 : 0.52;
 
       for (let i = 0; i < baubles.length; i++) {
         const b = baubles[i];
@@ -246,7 +261,7 @@ const Ornaments: React.FC<Props> = ({ mode, audioRef, ornamentCount, visible, th
         dummy.position.copy(b.currentPos);
         dummy.rotation.set(b.rotation.x, b.rotation.y + t * 0.45, 0);
 
-        const s = b.baseScale * baubleModeScale * (1 + beat * 0.35);
+        const s = b.baseScale * baubleModeScale * (1 + beat * 0.34);
         dummy.scale.set(s, s, s);
         dummy.updateMatrix();
         baubleRef.current.setMatrixAt(i, dummy.matrix);
@@ -255,7 +270,7 @@ const Ornaments: React.FC<Props> = ({ mode, audioRef, ornamentCount, visible, th
     }
   });
 
-  if (!visible || ornamentCount === 0) return null;
+  if (!visible) return null;
 
   return (
     <group>
@@ -264,32 +279,32 @@ const Ornaments: React.FC<Props> = ({ mode, audioRef, ornamentCount, visible, th
           <instancedMesh key={`box-body-${boxCount}`} ref={boxBodyRef} args={[undefined, undefined, boxCount]}>
             <boxGeometry args={[1, 1, 1]} />
             <meshStandardMaterial
-              metalness={0.55}
+              metalness={0.52}
               roughness={0.22}
-              envMapIntensity={1.8}
-              emissive={theme.auroraA}
-              emissiveIntensity={0.22}
+              envMapIntensity={1.85}
+              emissive={boxColor1}
+              emissiveIntensity={0.2}
             />
           </instancedMesh>
           <instancedMesh key={`rib-a-${boxCount}`} ref={ribbonARef} args={[undefined, undefined, boxCount]}>
             <boxGeometry args={[1, 1, 1]} />
             <meshStandardMaterial
-              color={theme.ribbonColor}
+              color={ribbonColor}
               metalness={0.92}
               roughness={0.14}
-              emissive="#bae6fd"
-              emissiveIntensity={0.35}
+              emissive={ribbonColor}
+              emissiveIntensity={0.32}
               envMapIntensity={2.2}
             />
           </instancedMesh>
           <instancedMesh key={`rib-b-${boxCount}`} ref={ribbonBRef} args={[undefined, undefined, boxCount]}>
             <boxGeometry args={[1, 1, 1]} />
             <meshStandardMaterial
-              color={theme.ribbonColor}
+              color={ribbonColor}
               metalness={0.92}
               roughness={0.14}
-              emissive="#bae6fd"
-              emissiveIntensity={0.35}
+              emissive={ribbonColor}
+              emissiveIntensity={0.32}
               envMapIntensity={2.2}
             />
           </instancedMesh>
@@ -302,9 +317,9 @@ const Ornaments: React.FC<Props> = ({ mode, audioRef, ornamentCount, visible, th
           <meshStandardMaterial
             metalness={0.95}
             roughness={0.08}
-            envMapIntensity={2.4}
-            emissive={theme.ringColor}
-            emissiveIntensity={0.28}
+            envMapIntensity={2.5}
+            emissive={baubleColor}
+            emissiveIntensity={0.26}
           />
         </instancedMesh>
       )}

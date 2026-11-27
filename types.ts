@@ -31,17 +31,6 @@ export enum AppMode {
   LOVE_5201314 = 'LOVE_5201314',
 }
 
-/**
- * Strictly disjoint 8-gesture taxonomy (verified mutually exclusive in 21-landmark space):
- * - FIST       [0,0,0,0,0] -> TREE / digit 0
- * - ONE        [0,1,0,0,0] -> LOVE_520 / digit 1
- * - TWO        [0,1,1,0,0] -> RING_TEXT ("Merry Christmas") / digit 2
- * - THREE      [0,1,1,1,0] -> LOVE_1314 / digit 3
- * - FOUR       [0,1,1,1,1] (thumb tucked) -> HEART + Photo Wall / digit 4
- * - FIVE       [1,1,1,1,1] (all spread) -> GALAXY / digit 5
- * - PINCH      (thumb+index touching, >=2 of M/R/P extended) -> Grab & zoom hovered 3D photo
- * - LOVE_SIGN  [1,1,0,0,1] (ILY: thumb+index+pinky) -> Enter/toggle 5201314 Love Sequence
- */
 export enum Gesture {
   IDLE = 'IDLE',
   FIST = 'FIST',
@@ -54,12 +43,21 @@ export enum Gesture {
   LOVE_SIGN = 'LOVE_SIGN',
 }
 
-export type ThemeId = 'glacier' | 'aurora' | 'moonlight';
+export type ThemeId =
+  | 'glacier'
+  | 'tiffany'
+  | 'sakura'
+  | 'champagne'
+  | 'emerald'
+  | 'lavender'
+  | 'aurora'
+  | 'crimson';
 
 export interface ThemePalette {
   id: ThemeId;
   name: string;
   subtitle: string;
+  swatch: [string, string, string];
   bg: string;
   bgGradientTop: string;
   particleCore: string;
@@ -78,16 +76,16 @@ export interface ThemePalette {
 }
 
 export interface HandData {
-  x: number; // Normalized 0-1 (mirrored screen space)
-  y: number; // Normalized 0-1
+  x: number;
+  y: number;
   gesture: Gesture;
   isPresent: boolean;
   isPinching: boolean;
 }
 
 export interface AudioData {
-  averageFrequency: number; // 0-255
-  bassFrequency: number;    // 0-255
+  averageFrequency: number;
+  bassFrequency: number;
   frequencyData: Uint8Array;
 }
 
@@ -99,21 +97,31 @@ export interface TelemetryData {
 export interface SceneConfig {
   theme: ThemeId;
   cameraScale: number;       // 60 - 160 (%)
-  photoCount: number;        // 1 - 12 visible cards
-  ornamentCount: number;     // 0 - 180 total gifts + baubles
-  particleCount: number;     // 6000 - 20000
+  photoCount: number;        // 1 - 12
+  boxCount: number;          // 0 - 120 (independent gift box count)
+  baubleCount: number;       // 0 - 220 (independent bauble count)
+  particleCount: number;     // 8000 - 26000
   treeBrightness: number;    // 50 - 160 (%)
   nebulaBrightness: number;  // 50 - 160 (%)
-  bloomIntensity: number;    // 30 - 160 (%) mapped to EffectComposer Bloom
+  bloomIntensity: number;    // 30 - 160 (%)
   sparkleIntensity: number;  // 0 - 160 (%)
   snowCount: number;
-  // Scene detail toggles (mirroring reference studio panel)
-  showGroundRings: boolean;  // 树下冰环
-  showSnow: boolean;         // 前景星尘
-  showGarland: boolean;      // 枝头水晶
-  showOrnaments: boolean;    // 节日挂饰
-  showPhotoGlow: boolean;    // 照片炫光
-  enableChimes: boolean;     // 轻铃音
-  // Custom romantic dedication
+  // Full independent color controls
+  treeColor1: string;
+  treeColor2: string;
+  auroraColor: string;
+  boxColor1: string;
+  boxColor2: string;
+  ribbonColor: string;
+  baubleColor: string;
+  // Scene detail toggles
+  showGroundRings: boolean;
+  showSnow: boolean;
+  showGarland: boolean;
+  showOrnaments: boolean;
+  showPhotoGlow: boolean;
+  showRomanticOverlay: boolean; // 小爱心 + 若隐若现 I Love You
+  enableChimes: boolean;
+  finaleLabel: '小故，5201314' | 'PYQ，5201314';
   loveMessage: string;
 }

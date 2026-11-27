@@ -8,6 +8,7 @@ interface Props {
   mode: AppMode;
   audioRef: React.MutableRefObject<AudioData>;
   theme: ThemePalette;
+  accentColor: string;
   visible: boolean;
 }
 
@@ -44,7 +45,7 @@ function createDaisGlowTexture(): THREE.CanvasTexture {
  * Triple Concentric Frosted-Ice Holographic Pedestal Rings
  * Iconic glowing sapphire-cyan ice dais beneath the tree (dissolves gracefully in other modes)
  */
-const Ground: React.FC<Props> = ({ mode, audioRef, theme, visible }) => {
+const Ground: React.FC<Props> = ({ mode, audioRef, theme, accentColor, visible }) => {
   const groupRef = useRef<THREE.Group>(null);
   const outerRingRef = useRef<THREE.Mesh>(null);
   const midRingRef = useRef<THREE.Mesh>(null);
@@ -93,12 +94,12 @@ const Ground: React.FC<Props> = ({ mode, audioRef, theme, visible }) => {
     <group ref={groupRef} position={[0, groundY, 0]}>
       {/* Frosted ice radial reflection plane */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0]}>
-        <circleGeometry args={[TREE_RADIUS_BASE * 1.42, 96]} />
+        <circleGeometry args={[TREE_RADIUS_BASE * 1.48, 96]} />
         <meshBasicMaterial
           map={daisTexture}
-          color={theme.ringColor}
+          color={accentColor}
           transparent
-          opacity={0.9}
+          opacity={0.92}
           blending={THREE.AdditiveBlending}
           depthWrite={false}
           toneMapped={false}
@@ -109,33 +110,33 @@ const Ground: React.FC<Props> = ({ mode, audioRef, theme, visible }) => {
       <mesh ref={outerRingRef} rotation={[Math.PI / 2, 0, 0]} position={[0, 0.05, 0]}>
         <torusGeometry args={[TREE_RADIUS_BASE * 1.24, 0.065, 16, 128]} />
         <meshBasicMaterial
-          color="#e0f4ff"
+          color={theme.particleCore}
           transparent
-          opacity={0.8}
+          opacity={0.82}
           blending={THREE.AdditiveBlending}
           depthWrite={false}
           toneMapped={false}
         />
       </mesh>
 
-      {/* Middle glacier-cyan luminous halo */}
+      {/* Middle luminous halo */}
       <mesh ref={midRingRef} rotation={[Math.PI / 2, 0, 0]} position={[0, 0.08, 0]}>
         <torusGeometry args={[TREE_RADIUS_BASE * 0.94, 0.055, 16, 128]} />
         <meshBasicMaterial
-          color={theme.ringColor}
+          color={accentColor}
           transparent
-          opacity={0.7}
+          opacity={0.72}
           blending={THREE.AdditiveBlending}
           depthWrite={false}
           toneMapped={false}
         />
       </mesh>
 
-      {/* Inner royal sapphire energy ring */}
+      {/* Inner energy ring */}
       <mesh ref={innerRingRef} rotation={[Math.PI / 2, 0, 0]} position={[0, 0.04, 0]}>
         <torusGeometry args={[TREE_RADIUS_BASE * 0.56, 0.038, 12, 96]} />
         <meshBasicMaterial
-          color="#bae6fd"
+          color={theme.starColor}
           transparent
           opacity={0.78}
           blending={THREE.AdditiveBlending}

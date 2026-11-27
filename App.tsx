@@ -1,5 +1,5 @@
 import React, { useState, Suspense, useEffect, useMemo, useRef, useCallback } from 'react';
-import { AppMode, Gesture, HandData, AudioData, SceneConfig, TelemetryData } from './types';
+import { AppMode, Gesture, HandData, AudioData, SceneConfig, TelemetryData, ThemeId } from './types';
 import Experience from './components/Experience';
 import UIOverlay from './components/UIOverlay';
 import HandController from './components/HandController';
@@ -287,10 +287,26 @@ const App: React.FC = () => {
     if (chimesEnabledRef.current) playPinchChime();
   }, []);
 
+  const handleSelectTheme = useCallback((id: ThemeId) => {
+    const t = THEMES[id];
+    setConfig((prev) => ({
+      ...prev,
+      theme: id,
+      treeColor1: t.particleMid,
+      treeColor2: t.particleDeep,
+      auroraColor: t.auroraB,
+      boxColor1: t.boxColor1,
+      boxColor2: t.boxColor2,
+      ribbonColor: t.ribbonColor,
+      baubleColor: t.baubleColor,
+    }));
+  }, []);
+
   const handleResetDefaults = useCallback(() => {
     setConfig((prev) => ({
       ...createDefaultConfig(LITE_MODE),
       loveMessage: prev.loveMessage,
+      finaleLabel: prev.finaleLabel,
     }));
   }, []);
 
@@ -347,6 +363,7 @@ const App: React.FC = () => {
         setIsPlaying={setIsPlaying}
         config={config}
         setConfig={setConfig}
+        onSelectTheme={handleSelectTheme}
         onResetDefaults={handleResetDefaults}
         theme={theme}
         telemetry={telemetry}
