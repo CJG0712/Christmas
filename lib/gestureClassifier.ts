@@ -39,14 +39,14 @@ export function classifyHandGesture(
     dist2D(lm[tipIdx], wrist) / Math.max(dist2D(lm[pipIdx], wrist), 0.001);
 
   const isExt = (tipIdx: number, pipIdx: number, mcpIdx: number, minReach: number) =>
-    ratio(tipIdx, pipIdx) > 1.15 && dist2D(lm[tipIdx], lm[mcpIdx]) / palmRef > minReach;
+    ratio(tipIdx, pipIdx) > 1.11 && dist2D(lm[tipIdx], lm[mcpIdx]) / palmRef > minReach;
 
-  const isCurled = (tipIdx: number, pipIdx: number) => ratio(tipIdx, pipIdx) < 1.05;
+  const isCurled = (tipIdx: number, pipIdx: number) => ratio(tipIdx, pipIdx) < 1.07;
 
-  const indexExt = isExt(8, 6, 5, 0.38);
-  const middleExt = isExt(12, 10, 9, 0.38);
-  const ringExt = isExt(16, 14, 13, 0.35);
-  const pinkyExt = isExt(20, 18, 17, 0.28);
+  const indexExt = isExt(8, 6, 5, 0.34);
+  const middleExt = isExt(12, 10, 9, 0.34);
+  const ringExt = isExt(16, 14, 13, 0.31);
+  const pinkyExt = isExt(20, 18, 17, 0.24);
 
   const indexCurled = isCurled(8, 6);
   const middleCurled = isCurled(12, 10);
@@ -55,8 +55,8 @@ export function classifyHandGesture(
 
   const thumbToPinky = dist2D(lm[4], lm[17]) / palmRef;
   const thumbToIndexMcp = dist2D(lm[4], lm[5]) / palmRef;
-  const thumbExt = thumbToPinky > 0.88 && thumbToIndexMcp > 0.54;
-  const thumbTucked = thumbToPinky < 0.78 || thumbToIndexMcp < 0.48;
+  const thumbExt = thumbToPinky > 0.85 && thumbToIndexMcp > 0.50;
+  const thumbTucked = thumbToPinky < 0.78 || thumbToIndexMcp < 0.46;
 
   const pinchNorm = dist2D(lm[4], lm[8]) / palmRef;
   const otherExtendedCount = (middleExt ? 1 : 0) + (ringExt ? 1 : 0) + (pinkyExt ? 1 : 0);
@@ -70,13 +70,13 @@ export function classifyHandGesture(
   ];
 
   // Priority 1: PINCH (👌) — exclusively for grabbing & zooming 3D photos
-  const pinchThreshold = wasPinching ? 0.38 : 0.28;
+  const pinchThreshold = wasPinching ? 0.39 : 0.29;
   if (pinchNorm < pinchThreshold && otherExtendedCount >= 2) {
     return { gesture: Gesture.PINCH, isPinching: true, fingerMask, pinchNorm };
   }
 
   // Priority 2: LOVE_SIGN (🤟 ILY: Thumb + Index + Pinky extended, Middle + Ring curled)
-  if (thumbExt && indexExt && middleCurled && ringCurled && pinkyExt && pinchNorm > 0.42) {
+  if (thumbExt && indexExt && middleCurled && ringCurled && pinkyExt && pinchNorm > 0.38) {
     return { gesture: Gesture.LOVE_SIGN, isPinching: false, fingerMask, pinchNorm };
   }
 
@@ -85,15 +85,16 @@ export function classifyHandGesture(
     return { gesture: Gesture.FIST, isPinching: false, fingerMask, pinchNorm };
   }
 
-  if (indexExt && middleCurled && ringCurled && pinkyCurled && !thumbExt) {
+  // Index only (allow relaxed thumb so natural pointing "1" always triggers cleanly)
+  if (indexExt && middleCurled && ringCurled && pinkyCurled && pinchNorm > 0.30) {
     return { gesture: Gesture.ONE, isPinching: false, fingerMask, pinchNorm };
   }
 
-  if (indexExt && middleExt && ringCurled && pinkyCurled && pinchNorm > 0.35) {
+  if (indexExt && middleExt && ringCurled && pinkyCurled && pinchNorm > 0.34) {
     return { gesture: Gesture.TWO, isPinching: false, fingerMask, pinchNorm };
   }
 
-  if (indexExt && middleExt && ringExt && pinkyCurled && pinchNorm > 0.40) {
+  if (indexExt && middleExt && ringExt && pinkyCurled && pinchNorm > 0.38) {
     return { gesture: Gesture.THREE, isPinching: false, fingerMask, pinchNorm };
   }
 

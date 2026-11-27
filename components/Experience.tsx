@@ -146,7 +146,7 @@ const Experience: React.FC<Props> = ({
       <Canvas
         camera={{ position: [0, 1.35, 26.8], fov: 42 }}
         gl={{ antialias: true, toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.06 }}
-        dpr={[1, 2]}
+        dpr={[1, 1.5]}
       >
         <color attach="background" args={[theme.bg]} />
         <fog attach="fog" args={[theme.bg, 26, 78]} />
@@ -229,4 +229,4 @@ const Experience: React.FC<Props> = ({
   );
 };
 
-export default Experience;
+export default React.memo(Experience);

@@ -280,7 +280,7 @@ const App: React.FC = () => {
   }, []);
 
   const handleLatencyUpdate = useCallback((latencyMs: number) => {
-    setTelemetry((prev) => ({ ...prev, latencyMs }));
+    setTelemetry((prev) => (prev.latencyMs === latencyMs ? prev : { ...prev, latencyMs }));
   }, []);
 
   const handlePinchGrab = useCallback(() => {
