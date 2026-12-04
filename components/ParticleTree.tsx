@@ -15,7 +15,8 @@ interface Props {
   treeBrightness: number;
   nebulaBrightness: number;
   sparkleIntensity: number;
-  finaleLabel: '小故，5201314' | 'PYQ，5201314';
+  finaleLabel: string;
+  finaleSubtitle: string;
 }
 
 function createStarburstTexture(): THREE.CanvasTexture {
@@ -218,6 +219,7 @@ const ParticleTree: React.FC<Props> = ({
   nebulaBrightness,
   sparkleIntensity,
   finaleLabel,
+  finaleSubtitle,
 }) => {
   const pointsRef = useRef<THREE.Points>(null);
   const starGroupRef = useRef<THREE.Group>(null);
@@ -228,7 +230,10 @@ const ParticleTree: React.FC<Props> = ({
   const crownHaloRef = useRef<THREE.Mesh>(null);
   const silkRibbonRef = useRef<THREE.Mesh>(null);
 
-  const targets = useMemo(() => buildParticleTargets(count, finaleLabel), [count, finaleLabel]);
+  const targets = useMemo(
+    () => buildParticleTargets(count, finaleLabel, finaleSubtitle),
+    [count, finaleLabel, finaleSubtitle]
+  );
   const starTexture = useMemo(() => createStarburstTexture(), []);
   const ribbonGeo = useMemo(() => createSpiralRibbonGeometry(), []);
 
@@ -239,7 +244,8 @@ const ParticleTree: React.FC<Props> = ({
     };
   }, [starTexture, ribbonGeo]);
 
-  const currentPositions = useMemo(() => new Float32Array(targets.tree), [targets]);
+  // Preserve current particle positions across live slogan/subtitle edits so text morphs fluidly in place!
+  const currentPositions = useMemo(() => new Float32Array(targets.tree), [count]);
 
   const geometry = useMemo(() => {
     const geo = new THREE.BufferGeometry();
@@ -251,7 +257,8 @@ const ParticleTree: React.FC<Props> = ({
     geo.setAttribute('aSparkle', new THREE.BufferAttribute(targets.sparkle, 1));
     geo.setAttribute('aIsText', new THREE.BufferAttribute(targets.isText, 1));
     return geo;
-  }, [currentPositions, targets]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentPositions, count]);
 
   useEffect(() => () => geometry.dispose(), [geometry]);
 
@@ -436,7 +443,7 @@ const ParticleTree: React.FC<Props> = ({
       </group>
 
       {/* Luminous 3D Helical Silk Light Ribbon */}
-      <mesh ref={silkRibbonRef} geometry={ribbonGeo}>
+      <mesh ref={silkRibbonRef} geometry={ribbonGeo} renderOrder={2}>
         <meshBasicMaterial
           color={treeColor1}
           transparent
@@ -447,7 +454,7 @@ const ParticleTree: React.FC<Props> = ({
         />
       </mesh>
 
-      <points ref={pointsRef} geometry={geometry} frustumCulled={false}>
+      <points ref={pointsRef} geometry={geometry} frustumCulled={false} renderOrder={2}>
         <shaderMaterial
           vertexShader={VERTEX_SHADER}
           fragmentShader={FRAGMENT_SHADER}

@@ -27,6 +27,46 @@ import {
 const DEFAULT_AUDIO = 'audio/christmas-by-ikson.mp3';
 const REMOVED_DEFAULTS_KEY = 'ct_removed_defaults_v2';
 const LOVE_MESSAGE_KEY = 'ct_love_message_v1';
+const FINALE_LABEL_KEY = 'ct_finale_label_v1';
+const FINALE_SUBTITLE_KEY = 'ct_finale_subtitle_v1';
+const MAX_GALLERY_PHOTOS = 36;
+
+/** Gently resize large phone photos to <=1200px so 20-36 uploaded photos render smoothly & store reliably in IndexedDB */
+async function compressUploadedImage(file: File): Promise<Blob> {
+  if (file.size < 350 * 1024 || file.type === 'image/gif' || file.type === 'image/svg+xml') {
+    return file;
+  }
+  return new Promise((resolve) => {
+    const img = new Image();
+    const tmpUrl = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(tmpUrl);
+      const maxEdge = 1200;
+      const scale = Math.min(1, maxEdge / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+      const w = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
+      const h = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(file);
+        return;
+      }
+      ctx.drawImage(img, 0, 0, w, h);
+      canvas.toBlob(
+        (blob) => resolve(blob || file),
+        'image/jpeg',
+        0.88
+      );
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(tmpUrl);
+      resolve(file);
+    };
+    img.src = tmpUrl;
+  });
+}
 
 const LITE_MODE =
   typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('lite');
@@ -70,16 +110,34 @@ const App: React.FC = () => {
     const base = createDefaultConfig(LITE_MODE);
     try {
       const savedMsg = localStorage.getItem(LOVE_MESSAGE_KEY);
-      if (savedMsg) base.loveMessage = savedMsg;
+      if (savedMsg !== null) base.loveMessage = savedMsg;
+      const savedLabel = localStorage.getItem(FINALE_LABEL_KEY);
+      if (savedLabel !== null && savedLabel.trim()) base.finaleLabel = savedLabel;
+      const savedSub = localStorage.getItem(FINALE_SUBTITLE_KEY);
+      if (savedSub !== null) base.finaleSubtitle = savedSub;
     } catch {}
     return base;
   });
 
+  // Debounce 3D particle text regeneration so typing in Control Panel stays 60fps silky
+  const [debouncedFinaleLabel, setDebouncedFinaleLabel] = useState(config.finaleLabel);
+  const [debouncedFinaleSubtitle, setDebouncedFinaleSubtitle] = useState(config.finaleSubtitle);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedFinaleLabel(config.finaleLabel);
+      setDebouncedFinaleSubtitle(config.finaleSubtitle);
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [config.finaleLabel, config.finaleSubtitle]);
+
   useEffect(() => {
     try {
       localStorage.setItem(LOVE_MESSAGE_KEY, config.loveMessage);
+      localStorage.setItem(FINALE_LABEL_KEY, config.finaleLabel);
+      localStorage.setItem(FINALE_SUBTITLE_KEY, config.finaleSubtitle);
     } catch {}
-  }, [config.loveMessage]);
+  }, [config.loveMessage, config.finaleLabel, config.finaleSubtitle]);
 
   useEffect(() => {
     let alive = true;
@@ -87,6 +145,10 @@ const App: React.FC = () => {
       .then((imgs) => {
         if (!alive || imgs.length === 0) return;
         setUserImages(imgs.map((i) => ({ id: i.id, url: URL.createObjectURL(i.blob) })));
+        setConfig((prev) => ({
+          ...prev,
+          photoCount: Math.min(MAX_GALLERY_PHOTOS, Math.max(prev.photoCount, imgs.length + GALLERY_IMAGES.length)),
+        }));
       })
       .catch(() => {});
     return () => {
@@ -432,24 +494,40 @@ const App: React.FC = () => {
       ...createDefaultConfig(LITE_MODE),
       loveMessage: prev.loveMessage,
       finaleLabel: prev.finaleLabel,
+      finaleSubtitle: prev.finaleSubtitle,
     }));
   }, []);
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
       const files = Array.from(e.target.files).filter((f) => f.type.startsWith('image/'));
+      const remainingSlots = Math.max(0, MAX_GALLERY_PHOTOS - allGalleryImages.length);
+      const batch = remainingSlots > 0 ? files.slice(0, remainingSlots) : files.slice(0, MAX_GALLERY_PHOTOS);
       const newItems = await Promise.all(
-        files.map(async (f) => {
+        batch.map(async (f) => {
           const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-          await saveImage({ id, name: f.name, blob: f }).catch(() => {});
-          return { id, url: URL.createObjectURL(f) };
+          const compressed = await compressUploadedImage(f);
+          await saveImage({ id, name: f.name, blob: compressed }).catch(() => {});
+          return { id, url: URL.createObjectURL(compressed) };
         })
       );
-      setUserImages((prev) => [...prev, ...newItems]);
-      setConfig((prev) => ({ ...prev, photoCount: Math.max(prev.photoCount, prev.photoCount + newItems.length) }));
+      if (newItems.length > 0) {
+        const nextTotal = Math.min(MAX_GALLERY_PHOTOS, allGalleryImages.length + newItems.length);
+        setUserImages((prev) => [...newItems, ...prev]);
+        setConfig((prev) => ({ ...prev, photoCount: Math.max(prev.photoCount, nextTotal) }));
+        setActivePhotoIndex(0);
+        showCelebrationToast(`已上传 ${newItems.length} 张照片 · 当前共 ${nextTotal} 张`);
+      }
     }
     e.target.value = '';
   };
+
+  const handleRestoreDefaults = useCallback(() => {
+    setRemovedDefaults([]);
+    try {
+      localStorage.removeItem(REMOVED_DEFAULTS_KEY);
+    } catch {}
+  }, []);
 
   const handleRemoveImage = (url: string) => {
     const item = userImages.find((u) => u.url === url);
@@ -494,6 +572,9 @@ const App: React.FC = () => {
         telemetry={telemetry}
         onImageUpload={handleImageUpload}
         galleryImages={allGalleryImages}
+        userImageCount={userImages.length}
+        hasRemovedDefaults={removedDefaults.length > 0}
+        onRestoreDefaults={handleRestoreDefaults}
         onRemoveImage={handleRemoveImage}
         audioName={audioName}
         onAudioUpload={handleAudioUpload}
@@ -566,6 +647,8 @@ const App: React.FC = () => {
           theme={theme}
           images={visibleGalleryImages}
           colorBurstId={colorBurstId}
+          finaleLabel={debouncedFinaleLabel}
+          finaleSubtitle={debouncedFinaleSubtitle}
           carouselOpen={carouselOpen}
           activePhotoIndex={activePhotoIndex}
           carouselDragOffsetRef={carouselDragOffsetRef}

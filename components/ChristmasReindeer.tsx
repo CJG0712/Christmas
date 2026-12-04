@@ -1,18 +1,199 @@
 import React, { useMemo, useRef, useEffect } from 'react';
-import { useFrame } from '@react-three/fiber';
+import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { ThemePalette } from '../types';
+import { TREE_HEIGHT } from '../constants';
+import { createSculptedReindeerGeometries, ReindeerGeometrySet } from '../lib/reindeerGeometry';
 
 interface Props {
   colorBurstId: number;
   theme: ThemePalette;
   accentColor: string;
   secondaryColor: string;
+  alwaysRun?: boolean;
 }
 
-const CELEBRATION_DURATION = 14.0; // seconds of lively reindeer run & matching side hearts per color switch
+const CELEBRATION_DURATION = 16.0;
 const WHITE_COLOR = new THREE.Color('#ffffff');
-const GOLD_ANTLER_COLOR = new THREE.Color('#fde68a');
+const WARM_GOLD_COLOR = new THREE.Color('#ffe5a8');
+const GROUND_Y = -TREE_HEIGHT / 2 - 0.26;
+
+/**
+ * Celestial Crystal-Velvet Stag Shader:
+ * - Warm sculpted pearlescent coat (preserving golden-fawn back -> snow-ivory belly vertex colors)
+ * - Radiant Fresnel rim luminescence in starlight gold + exact target theme color (harmonizes 100% with the glowing tree!)
+ * - Built-in analytical ray-vs-evergreen-cone occlusion so behind-the-tree stags vanish naturally behind dense pine boughs (ZERO clipping!)
+ */
+const STAG_VERTEX_SHADER = /* glsl */ `
+  varying vec3 vNormalWorld;
+  varying vec3 vWorldPos;
+  varying vec3 vColor;
+
+  void main() {
+    vColor = color;
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWorldPos = wp.xyz;
+    vNormalWorld = normalize(mat3(modelMatrix) * normal);
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+const STAG_FRAGMENT_SHADER = /* glsl */ `
+  uniform vec3 uThemeColor;
+  uniform vec3 uWarmRim;
+  uniform float uOpacity;
+  uniform float uFrontBoost;
+  uniform float uTime;
+  uniform float uIsAntler;
+
+  varying vec3 vNormalWorld;
+  varying vec3 vWorldPos;
+  varying vec3 vColor;
+
+  void main() {
+    vec3 ro = cameraPosition;
+    vec3 toFrag = vWorldPos - ro;
+    float distToFrag = length(toFrag);
+    vec3 rd = toFrag / max(distToFrag, 0.0001);
+
+    // Analytical ray-vs-tree-cone occlusion test (prevents behind-tree stag from visually clipping through translucent particles)
+    float denom = max(rd.x * rd.x + rd.z * rd.z, 0.0001);
+    float tAxis = -(ro.x * rd.x + ro.z * rd.z) / denom;
+    float treeOcclude = 0.0;
+    if (tAxis > 0.0 && tAxis < distToFrag - 1.2) {
+      vec3 closest = ro + rd * tAxis;
+      if (closest.y > -7.5 && closest.y < 7.6) {
+        float hNorm = clamp((closest.y + 7.5) / 15.0, 0.0, 1.0);
+        float coneR = (1.0 - hNorm) * 5.4;
+        float radialDist = length(closest.xz);
+        treeOcclude = 1.0 - smoothstep(coneR * 0.56, coneR * 1.04, radialDist);
+      }
+    }
+
+    float finalAlpha = uOpacity * (1.0 - treeOcclude * 0.88);
+    if (finalAlpha < 0.02) discard;
+
+    vec3 N = normalize(vNormalWorld);
+    vec3 V = normalize(cameraPosition - vWorldPos);
+
+    // Studio key light from tree crown + gentle moonlight fill
+    vec3 L1 = normalize(vec3(-0.35, 0.82, 0.55));
+    vec3 L2 = normalize(vec3(0.55, 0.25, -0.45));
+    float diff1 = max(dot(N, L1), 0.0);
+    float diff2 = max(dot(N, L2), 0.0);
+
+    // Velvet wrap diffuse lighting for plush organic storybook feel
+    float wrapDiff = clamp((dot(N, L1) + 0.55) / 1.55, 0.0, 1.0);
+    float ndotv = clamp(abs(dot(N, V)), 0.0, 1.0);
+    float fresnel = pow(max(0.001, 1.0 - ndotv), 2.15);
+
+    // Soft specular silk highlight
+    vec3 H = normalize(L1 + V);
+    float spec = pow(max(0.001, dot(N, H)), 24.0) * 0.42;
+
+    // Rich sculpted storybook chestnut-gold back & ivory-cream belly contrast (below bloom washout!)
+    vec3 baseCoat = mix(vColor, mix(vColor, uThemeColor, 0.16), 0.35);
+    vec3 litCoat = baseCoat * (0.44 + 0.50 * wrapDiff + 0.18 * diff2);
+
+    // Radiant crystal-starlight rim glow along antlers, arched neck, and leaping legs
+    vec3 rimCol = mix(uWarmRim, uThemeColor, 0.50);
+    vec3 finalCol = litCoat + rimCol * (fresnel * (0.78 + 0.38 * uFrontBoost) + spec * 0.85);
+
+    // Royal antlers glow extra luminous like sculpted starlight gold jewelry
+    if (uIsAntler > 0.5) {
+      float shimmer = 0.90 + 0.10 * sin(uTime * 3.5 + vWorldPos.y * 2.5);
+      finalCol = mix(finalCol, mix(uWarmRim, uThemeColor, 0.32) * 1.38 * shimmer, 0.60);
+      finalCol = clamp(finalCol, vec3(0.0), vec3(1.62));
+    } else {
+      finalCol *= mix(0.84, 1.02, uFrontBoost);
+      finalCol = clamp(finalCol, vec3(0.0), vec3(1.18));
+    }
+
+    gl_FragColor = vec4(finalCol, finalAlpha);
+  }
+`;
+
+/**
+ * Flowing 3D Crimson-Velvet Christmas Scarf Ribbon Shader:
+ * Real 3D wind-wave cloth undulation streaming behind the running stag!
+ */
+const SCARF_VERTEX_SHADER = /* glsl */ `
+  uniform float uTime;
+  uniform float uPhase;
+
+  varying vec2 vUv;
+  varying vec3 vNormalWorld;
+  varying vec3 vWorldPos;
+
+  void main() {
+    vUv = uv;
+    vec3 pos = position;
+    float trail = uv.y; // 0 at neck -> 1 at trailing tassel tip
+
+    // Flowing silk wave propagating smoothly backward from the neck
+    float waveX = sin(trail * 7.5 - uTime * 9.5 + uPhase) * 0.17 * trail;
+    float waveY = cos(trail * 5.8 - uTime * 8.2 + uPhase * 1.3) * 0.13 * trail;
+    // Slight outward centrifugal trail drift on turns
+    pos.x += waveX - 0.10 * trail * trail;
+    pos.y += waveY + 0.08 * trail;
+
+    vec4 wp = modelMatrix * vec4(pos, 1.0);
+    vWorldPos = wp.xyz;
+    vNormalWorld = normalize(mat3(modelMatrix) * normal);
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+const SCARF_FRAGMENT_SHADER = /* glsl */ `
+  uniform vec3 uThemeColor;
+  uniform float uOpacity;
+  uniform float uFrontBoost;
+
+  varying vec2 vUv;
+  varying vec3 vNormalWorld;
+  varying vec3 vWorldPos;
+
+  void main() {
+    vec3 ro = cameraPosition;
+    vec3 toFrag = vWorldPos - ro;
+    float distToFrag = length(toFrag);
+    vec3 rd = toFrag / max(distToFrag, 0.0001);
+
+    float denom = max(rd.x * rd.x + rd.z * rd.z, 0.0001);
+    float tAxis = -(ro.x * rd.x + ro.z * rd.z) / denom;
+    float treeOcclude = 0.0;
+    if (tAxis > 0.0 && tAxis < distToFrag - 1.2) {
+      vec3 closest = ro + rd * tAxis;
+      if (closest.y > -7.5 && closest.y < 7.6) {
+        float hNorm = clamp((closest.y + 7.5) / 15.0, 0.0, 1.0);
+        float coneR = (1.0 - hNorm) * 5.4;
+        treeOcclude = 1.0 - smoothstep(coneR * 0.56, coneR * 1.04, length(closest.xz));
+      }
+    }
+
+    float finalAlpha = uOpacity * (1.0 - treeOcclude * 0.88);
+    if (finalAlpha < 0.02) discard;
+
+    // Delicate knitted fringe notches at the very tip (vUv.y > 0.90)
+    if (vUv.y > 0.89) {
+      float fringe = fract(vUv.x * 6.0);
+      if (fringe > 0.55) discard;
+    }
+
+    vec3 N = normalize(vNormalWorld);
+    vec3 V = normalize(cameraPosition - vWorldPos);
+    float fresnel = pow(max(0.001, 1.0 - abs(dot(N, V))), 1.9);
+
+    // Rich festive ruby-crimson velvet with delicate woven rib texture & warm golden-theme rim shimmer
+    float knitRib = 0.92 + 0.08 * sin(vUv.y * 52.0);
+    vec3 crimson = vec3(0.84, 0.14, 0.22) * knitRib;
+    vec3 warmGold = vec3(1.0, 0.88, 0.65);
+    vec3 col = crimson * (0.72 + 0.35 * uFrontBoost) + mix(warmGold, uThemeColor, 0.4) * fresnel * 0.55;
+    col = clamp(col, vec3(0.0), vec3(1.5));
+
+    gl_FragColor = vec4(col, finalAlpha);
+  }
+`;
 
 /** Parametric 3D heart outline tube + translucent inner heart shape */
 function createHeartGeometries() {
@@ -34,7 +215,6 @@ function createHeartGeometries() {
   const tubeGeo = new THREE.TubeGeometry(curve, 120, 0.072, 10, true);
   const outerHaloGeo = new THREE.TubeGeometry(curve, 96, 0.145, 8, true);
 
-  // Inner soft silhouette fill
   const shape = new THREE.Shape();
   for (let i = 0; i <= segs; i++) {
     const t = (i / segs) * Math.PI * 2;
@@ -51,12 +231,11 @@ function createHeartGeometries() {
   shape.closePath();
   const fillGeo = new THREE.ShapeGeometry(shape, 48);
 
-  // Sparkle points lining the heart silhouette
   const sparkleCount = 44;
   const sparklePositions = new Float32Array(sparkleCount * 3);
   for (let i = 0; i < sparkleCount; i++) {
     const t = (i / sparkleCount) * Math.PI * 2;
-    const jitter = 1 + (Math.sin(i * 19.3) * 0.14);
+    const jitter = 1 + Math.sin(i * 19.3) * 0.14;
     const x = 16 * Math.pow(Math.sin(t), 3) * 0.088 * jitter;
     const y =
       (13 * Math.cos(t) -
@@ -76,7 +255,6 @@ function createHeartGeometries() {
   return { tubeGeo, outerHaloGeo, fillGeo, sparkleGeo };
 }
 
-/** Crisp luminous heart sprite texture for celebration bursts */
 function createBurstHeartTexture(): THREE.CanvasTexture {
   const size = 128;
   const canvas = document.createElement('canvas');
@@ -113,7 +291,6 @@ function createBurstHeartTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-/** Soft starburst sparkle dot texture for reindeer trails & heart halos */
 function createSparkleDotTexture(): THREE.CanvasTexture {
   const size = 64;
   const canvas = document.createElement('canvas');
@@ -123,7 +300,7 @@ function createSparkleDotTexture(): THREE.CanvasTexture {
   const half = size / 2;
   const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
   grad.addColorStop(0, 'rgba(255,255,255,1)');
-  grad.addColorStop(0.3, 'rgba(255,255,255,0.75)');
+  grad.addColorStop(0.28, 'rgba(255,255,255,0.72)');
   grad.addColorStop(1, 'rgba(255,255,255,0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
@@ -132,29 +309,98 @@ function createSparkleDotTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-interface ReindeerConfig {
+function createGroundHaloTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const half = size / 2;
+  const grad = ctx.createRadialGradient(half, half, 4, half, half, half);
+  grad.addColorStop(0, 'rgba(255,255,255,0.68)');
+  grad.addColorStop(0.45, 'rgba(255,255,255,0.28)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+interface StagOrbitSpec {
   id: number;
-  isRudolph: boolean;
-  rx: number;
-  rz: number;
+  radius: number; // Guaranteed >= +2.6 world units outside tree boughs, ribbons, gifts, and hanging photos!
   baseY: number;
   leapAmp: number;
   speed: number;
   startAngle: number;
   scale: number;
-  gaitPhase: number;
+  gaitSpeed: number; // gallop cycles per second
+  gaitOffset: number;
 }
 
-const REINDEER_CONFIGS: ReindeerConfig[] = [
-  // Lead reindeer Rudolph with glowing ruby nose — sweeps dramatically across front & flanks
-  { id: 0, isRudolph: true, rx: 8.2, rz: 5.2, baseY: -4.45, leapAmp: 0.72, speed: 0.68, startAngle: -0.35, scale: 1.22, gaitPhase: 0.0 },
-  // Left-wing companion reindeer
-  { id: 1, isRudolph: false, rx: 9.1, rz: 5.9, baseY: -3.55, leapAmp: 0.85, speed: 0.64, startAngle: 1.25, scale: 1.08, gaitPhase: 1.7 },
-  // Right-wing companion reindeer
-  { id: 2, isRudolph: false, rx: 7.5, rz: 4.8, baseY: -4.85, leapAmp: 0.62, speed: 0.72, startAngle: 2.85, scale: 1.04, gaitPhase: 3.1 },
-  // High starlight leaping reindeer
-  { id: 3, isRudolph: false, rx: 9.6, rz: 6.2, baseY: -2.55, leapAmp: 0.95, speed: 0.61, startAngle: 4.45, scale: 0.98, gaitPhase: 4.6 },
+/**
+ * Two majestic, gracefully proportioned Celestial Royal Stags soaring in harmony around the Christmas tree:
+ * Clean, balanced, Disney-level composition with zero clutter and mathematically guaranteed ZERO clipping!
+ */
+const STAG_ORBITS: StagOrbitSpec[] = [
+  // Grand Lead Royal Stag soaring cleanly along the foreground lower-mid sky
+  {
+    id: 0,
+    radius: 8.95,
+    baseY: -4.15,
+    leapAmp: 0.96,
+    speed: 0.50,
+    startAngle: 0.95,
+    scale: 1.56,
+    gaitSpeed: 1.38,
+    gaitOffset: 0.0,
+  },
+  // Graceful Companion Stag soaring slightly higher on the opposite side of the tree
+  {
+    id: 1,
+    radius: 9.45,
+    baseY: -2.45,
+    leapAmp: 1.05,
+    speed: 0.47,
+    startAngle: 3.85,
+    scale: 1.40,
+    gaitSpeed: 1.32,
+    gaitOffset: 2.8,
+  },
 ];
+
+// Authentic 6-keyframe Disney galloping kinematics matching the user's 6-frame reference sheet!
+// [frontUpperX, frontKneeX, hindUpperX, hindHockX, bodyPitchX, verticalLift]
+// Note: for +Z-facing stag, negative rotX swings leg FORWARD (+Z), positive rotX swings leg BACKWARD (-Z)
+const GALLOP_KEYFRAMES: [number, number, number, number, number, number][] = [
+  [-0.92, 0.14, 0.88, -0.18, 0.03, 0.88],  // 0: Full extended airborne leap!
+  [-0.58, 0.24, 0.42, 0.22, 0.10, 0.36],   // 1: Front reaching gracefully down
+  [0.18, 0.88, -0.36, 0.65, 0.04, 0.06],   // 2: Mid-stride gather beneath belly
+  [-0.36, 1.42, -0.78, 0.84, -0.06, 0.30], // 3: Tucked coiled power gather!
+  [-0.52, 1.05, 0.86, -0.16, -0.20, 0.74], // 4: Explosive hind-leg launch upward!
+  [-0.86, 0.35, 0.96, -0.24, -0.10, 1.00], // 5: High soaring crest!
+];
+
+function sampleGallopPose(cycleFloat: number): [number, number, number, number, number, number] {
+  const n = GALLOP_KEYFRAMES.length;
+  const f = ((cycleFloat % n) + n) % n;
+  const i0 = Math.floor(f);
+  const i1 = (i0 + 1) % n;
+  const u = f - i0;
+  // Smooth cubic Hermite interpolation -> velvety fluid 60fps Disney stride!
+  const s = u * u * (3 - 2 * u);
+  const k0 = GALLOP_KEYFRAMES[i0];
+  const k1 = GALLOP_KEYFRAMES[i1];
+  return [
+    k0[0] + (k1[0] - k0[0]) * s,
+    k0[1] + (k1[1] - k0[1]) * s,
+    k0[2] + (k1[2] - k0[2]) * s,
+    k0[3] + (k1[3] - k0[3]) * s,
+    k0[4] + (k1[4] - k0[4]) * s,
+    k0[5] + (k1[5] - k0[5]) * s,
+  ];
+}
 
 interface SideHeartSpec {
   pos: [number, number, number];
@@ -165,50 +411,125 @@ interface SideHeartSpec {
 }
 
 const SIDE_HEARTS: SideHeartSpec[] = [
-  // Symmetrical Hero Glowing Hearts framing left & right of the Christmas Tree
-  { pos: [-8.35, 2.05, -0.7], rot: [0.04, 0.24, 0.08], scale: 1.14, phase: 0.0, delay: 0.0 },
-  { pos: [8.35, 2.35, -0.7], rot: [0.04, -0.24, -0.08], scale: 1.14, phase: 1.2, delay: 0.04 },
-  // Lower flanking companion hearts
-  { pos: [-6.65, -1.25, 1.45], rot: [0.0, 0.28, -0.10], scale: 0.68, phase: 2.4, delay: 0.08 },
-  { pos: [6.75, -0.95, 1.35], rot: [0.0, -0.28, 0.10], scale: 0.68, phase: 3.6, delay: 0.11 },
-  // Upper floating twin starlight hearts
-  { pos: [-9.55, 5.15, -2.2], rot: [-0.05, 0.18, 0.12], scale: 0.60, phase: 4.5, delay: 0.14 },
-  { pos: [9.45, 4.95, -2.2], rot: [-0.05, -0.18, -0.12], scale: 0.60, phase: 5.4, delay: 0.17 },
+  { pos: [-8.75, 2.55, -1.0], rot: [0.04, 0.24, 0.08], scale: 1.12, phase: 0.0, delay: 0.0 },
+  { pos: [8.75, 2.85, -1.0], rot: [0.04, -0.24, -0.08], scale: 1.12, phase: 1.2, delay: 0.04 },
+  { pos: [-7.75, -0.95, -0.6], rot: [0.0, 0.26, -0.08], scale: 0.62, phase: 2.4, delay: 0.08 },
+  { pos: [7.85, -0.65, -0.6], rot: [0.0, -0.26, 0.08], scale: 0.62, phase: 3.6, delay: 0.11 },
+  { pos: [-9.75, 5.55, -2.2], rot: [-0.05, 0.18, 0.12], scale: 0.58, phase: 4.5, delay: 0.14 },
+  { pos: [9.65, 5.35, -2.2], rot: [-0.05, -0.18, -0.12], scale: 0.58, phase: 5.4, delay: 0.17 },
 ];
 
-interface ArticulatedReindeerProps {
-  cfg: ReindeerConfig;
+interface SculptedStagActorProps {
+  cfg: StagOrbitSpec;
+  geos: ReindeerGeometrySet;
   trailTex: THREE.CanvasTexture;
+  groundHaloTex: THREE.CanvasTexture;
   activeColor: THREE.Color;
   elapsedRef: React.MutableRefObject<number>;
   envelopeRef: React.MutableRefObject<number>;
 }
 
 /**
- * Iconic sculpted 3D Christmas Reindeer facing +Z:
- * Warm champagne-ivory coat, golden branching antlers, festive red collar + jingle bell,
- * glowing Rudolph nose (for lead), fluffy white tail, 4 articulated galloping legs, and color-matched hoof sparkle trail!
+ * True 360° Sculpted Organic Crystal-Velvet Christmas Stag:
+ * - Seamless lofted body/chest/neck/head + multi-tined golden antlers + 2-segment articulated legs (knee & hock bend!)
+ * - Twin dynamic 3D cloth-rippling crimson Christmas scarf ribbons streaming behind the neck
+ * - Zero flatness from ANY angle, silky C∞ circular banking around the tree, ZERO clipping (穿模)!
  */
-const ArticulatedReindeer: React.FC<ArticulatedReindeerProps> = ({
+const SculptedStagActor: React.FC<SculptedStagActorProps> = ({
   cfg,
+  geos,
   trailTex,
+  groundHaloTex,
   activeColor,
   elapsedRef,
   envelopeRef,
 }) => {
+  const { camera } = useThree();
   const rootRef = useRef<THREE.Group>(null);
-  const bodyGroupRef = useRef<THREE.Group>(null);
-  const flLegRef = useRef<THREE.Group>(null);
-  const frLegRef = useRef<THREE.Group>(null);
-  const blLegRef = useRef<THREE.Group>(null);
-  const brLegRef = useRef<THREE.Group>(null);
+  const bodyRef = useRef<THREE.Group>(null);
+  const flUpperRef = useRef<THREE.Group>(null);
+  const flLowerRef = useRef<THREE.Group>(null);
+  const frUpperRef = useRef<THREE.Group>(null);
+  const frLowerRef = useRef<THREE.Group>(null);
+  const blUpperRef = useRef<THREE.Group>(null);
+  const blLowerRef = useRef<THREE.Group>(null);
+  const brUpperRef = useRef<THREE.Group>(null);
+  const brLowerRef = useRef<THREE.Group>(null);
   const tailRef = useRef<THREE.Mesh>(null);
-  const headRef = useRef<THREE.Group>(null);
+  const groundRef = useRef<THREE.Mesh>(null);
   const trailGroupRef = useRef<THREE.Group>(null);
-  const coatMatRef = useRef<THREE.MeshStandardMaterial>(null);
-  const antlerMatRef = useRef<THREE.MeshStandardMaterial>(null);
+  const coatStarsRef = useRef<THREE.Points>(null);
 
-  const TRAIL_DOTS = 10;
+  const TRAIL_DOTS = 22;
+
+  const { coatMat, antlerMat, scarfUpperMat, scarfLowerMat, collarMat } = useMemo(() => {
+    const makeStagMat = (isAntler: number) =>
+      new THREE.ShaderMaterial({
+        vertexShader: STAG_VERTEX_SHADER,
+        fragmentShader: STAG_FRAGMENT_SHADER,
+        uniforms: {
+          uThemeColor: { value: new THREE.Color('#7dd3fc') },
+          uWarmRim: { value: WARM_GOLD_COLOR.clone() },
+          uOpacity: { value: 0 },
+          uFrontBoost: { value: 0.5 },
+          uTime: { value: 0 },
+          uIsAntler: { value: isAntler },
+        },
+        vertexColors: true,
+        transparent: true,
+        depthTest: true,
+        depthWrite: true,
+        toneMapped: false,
+      });
+
+    const makeScarfMat = (phase: number) =>
+      new THREE.ShaderMaterial({
+        vertexShader: SCARF_VERTEX_SHADER,
+        fragmentShader: SCARF_FRAGMENT_SHADER,
+        uniforms: {
+          uTime: { value: 0 },
+          uPhase: { value: phase },
+          uThemeColor: { value: new THREE.Color('#7dd3fc') },
+          uOpacity: { value: 0 },
+          uFrontBoost: { value: 0.5 },
+        },
+        transparent: true,
+        depthTest: true,
+        depthWrite: true,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+      });
+
+    const collar = new THREE.MeshStandardMaterial({
+      color: '#c81e2e',
+      emissive: '#991b1b',
+      emissiveIntensity: 0.45,
+      roughness: 0.48,
+      metalness: 0.12,
+      transparent: true,
+      opacity: 1,
+    });
+
+    return {
+      coatMat: makeStagMat(0.0),
+      antlerMat: makeStagMat(1.0),
+      scarfUpperMat: makeScarfMat(0.0),
+      scarfLowerMat: makeScarfMat(2.1),
+      collarMat: collar,
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      coatMat.dispose();
+      antlerMat.dispose();
+      scarfUpperMat.dispose();
+      scarfLowerMat.dispose();
+      collarMat.dispose();
+    };
+  }, [coatMat, antlerMat, scarfUpperMat, scarfLowerMat, collarMat]);
+
+  const camDirXZ = useMemo(() => new THREE.Vector2(), []);
 
   useFrame((state) => {
     const env = envelopeRef.current;
@@ -216,88 +537,144 @@ const ArticulatedReindeer: React.FC<ArticulatedReindeerProps> = ({
 
     if (env <= 0.005) {
       rootRef.current.visible = false;
+      if (groundRef.current) groundRef.current.visible = false;
       if (trailGroupRef.current) trailGroupRef.current.visible = false;
       return;
     }
 
     rootRef.current.visible = true;
+    if (groundRef.current) groundRef.current.visible = true;
     if (trailGroupRef.current) trailGroupRef.current.visible = true;
 
     const t = elapsedRef.current;
     const globalT = state.clock.getElapsedTime();
+
+    // Smooth counter-clockwise circular orbit strictly outside the Christmas tree (ZERO clipping!)
     const angle = cfg.startAngle + t * cfg.speed;
+    const x = Math.cos(angle) * cfg.radius;
+    const z = Math.sin(angle) * cfg.radius;
 
-    // Elliptical bounding trajectory around the Christmas tree
-    const x = Math.cos(angle) * cfg.rx;
-    const z = Math.sin(angle) * cfg.rz;
-    const gait = globalT * 9.5 + cfg.gaitPhase;
-    const leapWave = Math.sin(angle * 2.0 + cfg.gaitPhase) * 0.55;
-    const boundHop = Math.abs(Math.sin(gait * 0.5)) * cfg.leapAmp;
-    const y = cfg.baseY + leapWave + boundHop;
+    // 6-keyframe Disney gallop stride (left & right pair slightly offset for lifelike asymmetric lead!)
+    const cycleFloat = (globalT * cfg.gaitSpeed * 6.0 + cfg.gaitOffset) % 6.0;
+    const [flU, flK, blU, blK, bodyPitch, lift] = sampleGallopPose(cycleFloat);
+    const [frU, frK, brU, brK] = sampleGallopPose(cycleFloat + 0.48);
 
-    // Exact forward tangent vector for +Z-facing reindeer
-    const vx = -Math.sin(angle) * cfg.rx * cfg.speed;
-    const vz = Math.cos(angle) * cfg.rz * cfg.speed;
+    const orbitalWave = Math.sin(angle * 2.0 + cfg.gaitOffset) * 0.42;
+    const y = cfg.baseY + orbitalWave + lift * cfg.leapAmp;
+
+    // Exact 3D tangent orientation for +Z-facing sculpted stag (100% smooth C∞ turn around all 360°!)
+    const vx = -Math.sin(angle) * cfg.radius * cfg.speed;
+    const vz = Math.cos(angle) * cfg.radius * cfg.speed;
     const yaw = Math.atan2(vx, vz);
 
-    // Pitch nose upward while climbing leap, downward while landing
-    const dySign = Math.cos(gait * 0.5) * Math.sign(Math.sin(gait * 0.5) || 1);
-    const pitch = -dySign * 0.16;
+    // Camera-relative depth along tree axis (works from ANY 360° OrbitControls angle!)
+    camDirXZ.set(camera.position.x, camera.position.z);
+    const camLen = Math.max(camDirXZ.length(), 0.001);
+    camDirXZ.divideScalar(camLen);
+    const depthTowardCam = x * camDirXZ.x + z * camDirXZ.y;
+    const depthNorm = THREE.MathUtils.clamp((depthTowardCam / cfg.radius + 1.0) * 0.5, 0, 1);
+    const isBehindTree = depthTowardCam < 0;
+
+    // Dynamic front/back renderOrder relative to ParticleTree (renderOrder = 2)
+    const stagOrder = isBehindTree ? -4 : 6;
+    rootRef.current.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh || (obj as THREE.Points).isPoints) {
+        obj.renderOrder = stagOrder;
+      }
+    });
 
     rootRef.current.position.set(x, y, z);
-    rootRef.current.rotation.set(pitch, yaw, Math.sin(gait * 0.5) * 0.06);
-    const s = cfg.scale * (0.55 + 0.45 * env);
-    rootRef.current.scale.setScalar(s);
+    rootRef.current.rotation.set(0, yaw, 0);
 
-    // Quadruped galloping leg articulation
-    const frontL = Math.sin(gait) * 0.68;
-    const frontR = Math.sin(gait + 0.55) * 0.68;
-    const backL = Math.sin(gait + Math.PI) * 0.72;
-    const backR = Math.sin(gait + Math.PI + 0.55) * 0.72;
-
-    if (flLegRef.current) flLegRef.current.rotation.x = frontL;
-    if (frLegRef.current) frLegRef.current.rotation.x = frontR;
-    if (blLegRef.current) blLegRef.current.rotation.x = backL;
-    if (brLegRef.current) brLegRef.current.rotation.x = backR;
-
-    if (headRef.current) {
-      headRef.current.rotation.x = -0.06 + Math.sin(gait * 0.5 + 0.4) * 0.08;
+    // Graceful inward curve banking (rotZ = +0.12 leans dorsal spine inward toward -X = tree center!) + gallop pitch!
+    if (bodyRef.current) {
+      bodyRef.current.rotation.set(bodyPitch, 0, 0.12);
     }
+
+    const popScale = cfg.scale * (0.65 + 0.35 * env) * (0.95 + 0.12 * depthNorm);
+    rootRef.current.scale.setScalar(popScale);
+
+    // Drive articulated 2-segment legs (upper thigh/shoulder + knee/hock hinge!)
+    if (flUpperRef.current) flUpperRef.current.rotation.x = flU;
+    if (flLowerRef.current) flLowerRef.current.rotation.x = flK;
+    if (frUpperRef.current) frUpperRef.current.rotation.x = frU;
+    if (frLowerRef.current) frLowerRef.current.rotation.x = frK;
+    if (blUpperRef.current) blUpperRef.current.rotation.x = blU;
+    if (blLowerRef.current) blLowerRef.current.rotation.x = blK;
+    if (brUpperRef.current) brUpperRef.current.rotation.x = brU;
+    if (brLowerRef.current) brLowerRef.current.rotation.x = brK;
+
     if (tailRef.current) {
-      tailRef.current.rotation.x = 0.45 + Math.sin(gait * 2.0) * 0.25;
+      tailRef.current.rotation.x = Math.sin(globalT * 8.0 + cfg.gaitOffset) * 0.18;
     }
 
-    // Subtle theme-harmonized emissive sheen on coat & antlers
-    if (coatMatRef.current) {
-      coatMatRef.current.emissive.copy(activeColor);
-      coatMatRef.current.emissiveIntensity = 0.28 * env;
+    // Update shader uniforms
+    for (const m of [coatMat, antlerMat]) {
+      m.uniforms.uThemeColor.value.copy(activeColor);
+      m.uniforms.uOpacity.value = env;
+      m.uniforms.uFrontBoost.value = depthNorm;
+      m.uniforms.uTime.value = globalT;
     }
-    if (antlerMatRef.current) {
-      antlerMatRef.current.emissive.copy(activeColor).lerp(GOLD_ANTLER_COLOR, 0.45);
-      antlerMatRef.current.emissiveIntensity = 0.95 * env;
+    for (const m of [scarfUpperMat, scarfLowerMat]) {
+      m.uniforms.uTime.value = globalT + cfg.gaitOffset;
+      m.uniforms.uThemeColor.value.copy(activeColor);
+      m.uniforms.uOpacity.value = env;
+      m.uniforms.uFrontBoost.value = depthNorm;
+    }
+    collarMat.opacity = env;
+
+    if (coatStarsRef.current) {
+      const pm = coatStarsRef.current.material as THREE.PointsMaterial;
+      pm.color.copy(activeColor).lerp(WHITE_COLOR, 0.55);
+      pm.opacity = (0.48 + 0.25 * Math.sin(globalT * 3.2 + cfg.gaitOffset)) * env * (isBehindTree ? 0.45 : 1.0);
     }
 
-    // Starlight fairy-dust trail following right behind the running reindeer
+    // Grounded snow-reflection halo gliding beneath the leaping stag
+    if (groundRef.current) {
+      groundRef.current.position.set(x, GROUND_Y + 0.08, z);
+      const heightAboveGround = Math.max(0.5, y - GROUND_Y);
+      const shadowScale = (2.1 + heightAboveGround * 0.22) * env;
+      groundRef.current.scale.set(shadowScale * 1.45, shadowScale * 0.85, 1);
+      groundRef.current.renderOrder = isBehindTree ? -6 : 3;
+      const mat = groundRef.current.material as THREE.MeshBasicMaterial;
+      mat.color.copy(activeColor).lerp(WARM_GOLD_COLOR, 0.4);
+      mat.opacity = THREE.MathUtils.clamp(0.46 - heightAboveGround * 0.05, 0.12, 0.46) * env;
+    }
+
+    // Long luminous 3D comet-dust starlight trail curving behind the running stag
     if (trailGroupRef.current) {
       trailGroupRef.current.children.forEach((child, idx) => {
-        const lag = (idx + 1) * 0.095;
+        const lag = (idx + 1) * 0.082;
         const aLag = angle - lag * cfg.speed;
-        const tx = Math.cos(aLag) * cfg.rx + Math.sin(globalT * 4 + idx * 1.3) * 0.14;
-        const tz = Math.sin(aLag) * cfg.rz + Math.cos(globalT * 3.5 + idx) * 0.14;
+        const tx = Math.cos(aLag) * cfg.radius + Math.sin(globalT * 3.8 + idx * 1.1) * 0.22;
+        const tz = Math.sin(aLag) * cfg.radius + Math.cos(globalT * 3.2 + idx * 0.9) * 0.22;
+        const [, , , , , lagLift] = sampleGallopPose(cycleFloat - lag * cfg.gaitSpeed * 6.0);
         const ty =
           cfg.baseY +
-          Math.sin(aLag * 2.0 + cfg.gaitPhase) * 0.55 +
-          Math.abs(Math.sin((gait - lag * 9.5) * 0.5)) * cfg.leapAmp -
-          0.22 +
-          idx * 0.03;
+          Math.sin(aLag * 2.0 + cfg.gaitOffset) * 0.42 +
+          lagLift * cfg.leapAmp +
+          0.12 +
+          Math.sin(idx * 0.75) * 0.28;
+
         child.position.set(tx, ty, tz);
-        const fade = (1 - idx / TRAIL_DOTS) * env;
-        const dotScale = (0.34 + 0.14 * Math.sin(globalT * 6 + idx)) * fade;
+        const trailDepth = tx * camDirXZ.x + tz * camDirXZ.y;
+        child.renderOrder = trailDepth < 0 ? -5 : 7;
+
+        const frac = 1 - idx / TRAIL_DOTS;
+        const fade = frac * frac * env;
+        const dotScale = (0.44 + 0.18 * Math.sin(globalT * 6.5 + idx)) * (0.35 + 0.65 * frac) * (0.85 + 0.28 * depthNorm);
         child.scale.set(dotScale, dotScale, 1);
+
         const sp = child as THREE.Sprite;
         const mat = sp.material as THREE.SpriteMaterial;
-        mat.color.copy(activeColor).lerp(WHITE_COLOR, idx < 3 ? 0.55 : 0.18);
-        mat.opacity = fade * 0.85;
+        if (idx < 4) {
+          mat.color.copy(WHITE_COLOR).lerp(activeColor, 0.4);
+        } else if (idx % 3 === 0) {
+          mat.color.copy(WARM_GOLD_COLOR);
+        } else {
+          mat.color.copy(activeColor);
+        }
+        mat.opacity = fade * (trailDepth < 0 ? 0.42 : 0.90);
       });
     }
   });
@@ -305,170 +682,116 @@ const ArticulatedReindeer: React.FC<ArticulatedReindeerProps> = ({
   return (
     <>
       <group ref={rootRef} visible={false}>
-        <group ref={bodyGroupRef}>
-          {/* Torso & Chest */}
-          <mesh position={[0, 0.08, 0]} rotation={[Math.PI / 2, 0, 0]}>
-            <capsuleGeometry args={[0.31, 0.78, 8, 16]} />
-            <meshStandardMaterial
-              ref={coatMatRef}
-              color="#e6c79c"
-              roughness={0.34}
-              metalness={0.22}
-              emissive="#7dd3fc"
-              emissiveIntensity={0.22}
-            />
+        <group ref={bodyRef}>
+          {/* Seamless Sculpted Organic Body -> Chest -> Arched Neck -> Head -> Muzzle */}
+          <mesh geometry={geos.bodyNeckHead} material={coatMat} />
+
+          {/* Sweeping Golden-Crystal Royal Antlers */}
+          <mesh geometry={geos.antlers} material={antlerMat} />
+
+          {/* Alert Sculpted Leaf Ears & Fluffy Plume Tail */}
+          <mesh geometry={geos.earLeft} material={coatMat} />
+          <mesh geometry={geos.earRight} material={coatMat} />
+          <mesh ref={tailRef} geometry={geos.tail} material={coatMat} />
+
+          {/* Expressive Glossy Dark Eyes & Delicate Nose Tip */}
+          <mesh position={[-0.088, 0.99, 0.90]}>
+            <sphereGeometry args={[0.024, 10, 10]} />
+            <meshBasicMaterial color="#120b09" />
+          </mesh>
+          <mesh position={[0.088, 0.99, 0.90]}>
+            <sphereGeometry args={[0.024, 10, 10]} />
+            <meshBasicMaterial color="#120b09" />
+          </mesh>
+          <mesh position={[-0.095, 1.00, 0.916]}>
+            <sphereGeometry args={[0.008, 6, 6]} />
+            <meshBasicMaterial color="#ffffff" toneMapped={false} />
+          </mesh>
+          <mesh position={[0.095, 1.00, 0.916]}>
+            <sphereGeometry args={[0.008, 6, 6]} />
+            <meshBasicMaterial color="#ffffff" toneMapped={false} />
+          </mesh>
+          <mesh position={[0, 0.915, 1.18]}>
+            <sphereGeometry args={[0.028, 10, 10]} />
+            <meshStandardMaterial color="#2b1914" roughness={0.22} metalness={0.3} />
           </mesh>
 
-          {/* Soft Cream Belly Highlight */}
-          <mesh position={[0, -0.08, 0.04]} scale={[0.78, 0.55, 1.35]}>
-            <sphereGeometry args={[0.32, 12, 10]} />
-            <meshStandardMaterial color="#fff7eb" roughness={0.42} metalness={0.1} />
-          </mesh>
-
-          {/* Festive Christmas Collar + Golden Jingle Bell */}
-          <mesh position={[0, 0.28, 0.48]} rotation={[0.58, 0, 0]}>
-            <torusGeometry args={[0.23, 0.042, 10, 24]} />
-            <meshStandardMaterial
-              color="#dc2626"
-              emissive="#ef4444"
-              emissiveIntensity={0.65}
-              roughness={0.32}
-              metalness={0.25}
-            />
-          </mesh>
-          <mesh position={[0, 0.14, 0.67]}>
-            <sphereGeometry args={[0.075, 12, 12]} />
-            <meshStandardMaterial
-              color="#fde047"
-              emissive="#facc15"
-              emissiveIntensity={1.1}
-              metalness={0.85}
-              roughness={0.18}
-            />
-          </mesh>
-
-          {/* Graceful Upward Neck */}
-          <mesh position={[0, 0.48, 0.55]} rotation={[0.32, 0, 0]}>
-            <cylinderGeometry args={[0.14, 0.21, 0.66, 12]} />
-            <meshStandardMaterial color="#e6c79c" roughness={0.34} metalness={0.2} />
-          </mesh>
-
-          {/* Head, Snout, Ears, Nose & Branching Golden Christmas Antlers */}
-          <group ref={headRef} position={[0, 0.80, 0.72]}>
-            {/* Cranium */}
-            <mesh scale={[0.85, 0.88, 1.05]}>
-              <sphereGeometry args={[0.22, 14, 12]} />
-              <meshStandardMaterial color="#ebd0aa" roughness={0.34} metalness={0.18} />
-            </mesh>
-            {/* Tapering Snout */}
-            <mesh position={[0, -0.05, 0.24]} rotation={[Math.PI / 2 + 0.12, 0, 0]}>
-              <cylinderGeometry args={[0.09, 0.14, 0.30, 12]} />
-              <meshStandardMaterial color="#f3dec0" roughness={0.38} />
-            </mesh>
-
-            {/* Iconic Glowing Nose (Rudolph bright ruby red; companions warm starlight gold) */}
-            <mesh position={[0, -0.03, 0.40]}>
-              <sphereGeometry args={[cfg.isRudolph ? 0.082 : 0.058, 12, 12]} />
-              <meshStandardMaterial
-                color={cfg.isRudolph ? '#ff3b5c' : '#fde68a'}
-                emissive={cfg.isRudolph ? '#ff1f4b' : '#fbbf24'}
-                emissiveIntensity={cfg.isRudolph ? 2.6 : 1.1}
-                toneMapped={false}
-              />
-            </mesh>
-
-            {/* Cute Expressive Eyes */}
-            <mesh position={[-0.14, 0.05, 0.12]}>
-              <sphereGeometry args={[0.036, 8, 8]} />
-              <meshStandardMaterial color="#0f172a" roughness={0.1} metalness={0.4} />
-            </mesh>
-            <mesh position={[0.14, 0.05, 0.12]}>
-              <sphereGeometry args={[0.036, 8, 8]} />
-              <meshStandardMaterial color="#0f172a" roughness={0.1} metalness={0.4} />
-            </mesh>
-
-            {/* Perked Ears */}
-            <mesh position={[-0.17, 0.16, -0.05]} rotation={[0.1, 0, 0.65]} scale={[0.55, 1.0, 0.4]}>
-              <coneGeometry args={[0.12, 0.26, 8]} />
-              <meshStandardMaterial color="#e6c79c" roughness={0.4} />
-            </mesh>
-            <mesh position={[0.17, 0.16, -0.05]} rotation={[0.1, 0, -0.65]} scale={[0.55, 1.0, 0.4]}>
-              <coneGeometry args={[0.12, 0.26, 8]} />
-              <meshStandardMaterial color="#e6c79c" roughness={0.4} />
-            </mesh>
-
-            {/* Iconic Branching Golden Christmas Antlers (Left & Right) */}
-            {([-1, 1] as const).map((side) => (
-              <group key={side} position={[side * 0.10, 0.19, -0.02]} rotation={[-0.22, 0, -side * 0.34]}>
-                {/* Main antler beam */}
-                <mesh position={[0, 0.30, 0]}>
-                  <cylinderGeometry args={[0.022, 0.036, 0.62, 8]} />
-                  <meshStandardMaterial
-                    ref={side === 1 ? antlerMatRef : undefined}
-                    color="#fef3c7"
-                    emissive="#fde68a"
-                    emissiveIntensity={0.9}
-                    metalness={0.65}
-                    roughness={0.22}
-                    toneMapped={false}
-                  />
-                </mesh>
-                {/* Forward brow tine */}
-                <mesh position={[side * 0.02, 0.24, 0.12]} rotation={[0.85, 0, -side * 0.18]}>
-                  <cylinderGeometry args={[0.014, 0.024, 0.28, 6]} />
-                  <meshStandardMaterial color="#fef3c7" emissive="#fde68a" emissiveIntensity={0.85} toneMapped={false} />
-                </mesh>
-                {/* Upper outer crown fork */}
-                <mesh position={[side * 0.12, 0.48, -0.04]} rotation={[-0.2, 0, -side * 0.68]}>
-                  <cylinderGeometry args={[0.014, 0.022, 0.32, 6]} />
-                  <meshStandardMaterial color="#fef3c7" emissive="#fde68a" emissiveIntensity={0.85} toneMapped={false} />
-                </mesh>
-                {/* Upper inner crown tine */}
-                <mesh position={[-side * 0.06, 0.56, 0.04]} rotation={[0.35, 0, side * 0.36]}>
-                  <cylinderGeometry args={[0.012, 0.02, 0.24, 6]} />
-                  <meshStandardMaterial color="#fef3c7" emissive="#fde68a" emissiveIntensity={0.85} toneMapped={false} />
-                </mesh>
-              </group>
-            ))}
+          {/* Iconic Crimson-Velvet Knitted Christmas Scarf Collar + Twin Flowing 3D Silk Ribbons */}
+          <group position={[0, 0.42, 0.56]}>
+            <mesh rotation={[Math.PI * 0.36, 0, 0]} geometry={geos.scarfCollar} material={collarMat} />
+            <mesh position={[0, 0.04, -0.08]} geometry={geos.scarfRibbonUpper} material={scarfUpperMat} />
+            <mesh position={[0, -0.02, -0.06]} geometry={geos.scarfRibbonLower} material={scarfLowerMat} />
           </group>
 
-          {/* Fluffy White Tail */}
-          <mesh ref={tailRef} position={[0, 0.26, -0.62]} rotation={[0.55, 0, 0]} scale={[0.8, 1.25, 0.75]}>
-            <sphereGeometry args={[0.13, 10, 10]} />
-            <meshStandardMaterial color="#ffffff" emissive="#f8fafc" emissiveIntensity={0.45} roughness={0.4} />
-          </mesh>
-
-          {/* 4 Articulated Animated Galloping Legs */}
-          {[
-            { ref: flLegRef, pos: [-0.18, -0.08, 0.36] as [number, number, number] },
-            { ref: frLegRef, pos: [0.18, -0.08, 0.36] as [number, number, number] },
-            { ref: blLegRef, pos: [-0.18, -0.08, -0.38] as [number, number, number] },
-            { ref: brLegRef, pos: [0.18, -0.08, -0.38] as [number, number, number] },
-          ].map((leg, i) => (
-            <group key={i} ref={leg.ref} position={leg.pos}>
-              <mesh position={[0, -0.34, 0]}>
-                <cylinderGeometry args={[0.042, 0.068, 0.68, 8]} />
-                <meshStandardMaterial color="#d9b584" roughness={0.38} metalness={0.18} />
-              </mesh>
-              {/* Dark Hoof */}
-              <mesh position={[0, -0.70, 0.02]}>
-                <cylinderGeometry args={[0.046, 0.054, 0.09, 8]} />
-                <meshStandardMaterial color="#1e1b18" roughness={0.3} metalness={0.35} />
-              </mesh>
+          {/* Articulated 2-Segment Front Legs (Shoulder -> Knee Hinge -> Lower Cannon + Hoof) */}
+          <group ref={flUpperRef} position={[-0.145, 0.14, 0.36]}>
+            <mesh geometry={geos.frontUpperLeg} material={coatMat} />
+            <group ref={flLowerRef} position={[0, -0.43, 0]}>
+              <mesh geometry={geos.frontLowerLeg} material={coatMat} />
             </group>
-          ))}
+          </group>
+
+          <group ref={frUpperRef} position={[0.145, 0.14, 0.36]}>
+            <mesh geometry={geos.frontUpperLeg} material={coatMat} />
+            <group ref={frLowerRef} position={[0, -0.43, 0]}>
+              <mesh geometry={geos.frontLowerLeg} material={coatMat} />
+            </group>
+          </group>
+
+          {/* Articulated 2-Segment Hind Legs (Hip -> Hock Hinge -> Lower Cannon + Hoof) */}
+          <group ref={blUpperRef} position={[-0.145, 0.22, -0.52]}>
+            <mesh geometry={geos.hindUpperLeg} material={coatMat} />
+            <group ref={blLowerRef} position={[0, -0.45, -0.06]}>
+              <mesh geometry={geos.hindLowerLeg} material={coatMat} />
+            </group>
+          </group>
+
+          <group ref={brUpperRef} position={[0.145, 0.22, -0.52]}>
+            <mesh geometry={geos.hindUpperLeg} material={coatMat} />
+            <group ref={brLowerRef} position={[0, -0.45, -0.06]}>
+              <mesh geometry={geos.hindLowerLeg} material={coatMat} />
+            </group>
+          </group>
+
+          {/* Shimmering Celestial Starlight Micro-Particles Tracing the Stag's Coat & Antlers */}
+          <points ref={coatStarsRef} geometry={geos.coatStarPoints}>
+            <pointsMaterial
+              map={trailTex}
+              size={0.14}
+              color="#ffffff"
+              transparent
+              opacity={0.65}
+              blending={THREE.AdditiveBlending}
+              depthWrite={false}
+              toneMapped={false}
+            />
+          </points>
         </group>
       </group>
 
-      {/* Luminous Color-Matched Fairy-Dust Trail Behind This Reindeer */}
+      {/* Grounded Snow-Reflection Starlight Pool under the Leaping Stag */}
+      <mesh ref={groundRef} rotation={[-Math.PI / 2, 0, 0]} visible={false}>
+        <planeGeometry args={[1, 1]} />
+        <meshBasicMaterial
+          map={groundHaloTex}
+          color="#fde68a"
+          transparent
+          opacity={0.38}
+          blending={THREE.AdditiveBlending}
+          depthWrite={false}
+          toneMapped={false}
+        />
+      </mesh>
+
+      {/* Flowing 3D Starlight Comet Wake Following the Stag Around the Christmas Tree */}
       <group ref={trailGroupRef} visible={false}>
         {Array.from({ length: TRAIL_DOTS }).map((_, idx) => (
-          <sprite key={idx} scale={[0.25, 0.25, 1]}>
+          <sprite key={idx} scale={[0.3, 0.3, 1]}>
             <spriteMaterial
               map={trailTex}
               color="#7dd3fc"
               transparent
-              opacity={0.75}
+              opacity={0.78}
               blending={THREE.AdditiveBlending}
               depthWrite={false}
               toneMapped={false}
@@ -493,8 +816,9 @@ interface BurstHeartItem {
 
 /**
  * Color-Change Celebration Ensemble:
- * 1. Four iconic Christmas reindeer galloping around the Christmas tree with golden antlers & sparkle trails
- * 2. Sculpted 3D luminous hearts framing both sides of the Christmas tree, strictly color-matched to the new theme
+ * 1. Two majestic organic sculpted 3D Celestial Crystal-Velvet Stags with twin 3D wind-rippling crimson Christmas scarves
+ *    soaring 360° around the Christmas tree with authentic 2-segment galloping kinematics and ZERO clipping
+ * 2. Sculpted 3D luminous hearts framing both sides of the tree, strictly color-matched to the new theme
  * 3. Expanding color-wave halo ring & rising color-matched mini heart shower
  */
 const ChristmasReindeer: React.FC<Props> = ({
@@ -502,24 +826,31 @@ const ChristmasReindeer: React.FC<Props> = ({
   theme,
   accentColor,
   secondaryColor,
+  alwaysRun = false,
 }) => {
+  const reindeerGeos = useMemo(() => createSculptedReindeerGeometries(), []);
   const { tubeGeo, outerHaloGeo, fillGeo, sparkleGeo } = useMemo(() => createHeartGeometries(), []);
   const burstHeartTex = useMemo(() => createBurstHeartTexture(), []);
   const sparkleTex = useMemo(() => createSparkleDotTexture(), []);
+  const groundHaloTex = useMemo(() => createGroundHaloTexture(), []);
 
   useEffect(() => {
     return () => {
+      Object.values(reindeerGeos).forEach((g) => g.dispose());
       tubeGeo.dispose();
       outerHaloGeo.dispose();
       fillGeo.dispose();
       sparkleGeo.dispose();
       burstHeartTex.dispose();
       sparkleTex.dispose();
+      groundHaloTex.dispose();
     };
-  }, [tubeGeo, outerHaloGeo, fillGeo, sparkleGeo, burstHeartTex, sparkleTex]);
+  }, [reindeerGeos, tubeGeo, outerHaloGeo, fillGeo, sparkleGeo, burstHeartTex, sparkleTex, groundHaloTex]);
 
   const elapsedRef = useRef(999);
-  const envelopeRef = useRef(0);
+  const reindeerClockRef = useRef(0);
+  const reindeerEnvRef = useRef(0);
+  const heartEnvRef = useRef(0);
   const lastBurstIdRef = useRef(0);
 
   const activeColorRef = useRef(new THREE.Color(accentColor));
@@ -548,11 +879,9 @@ const ChristmasReindeer: React.FC<Props> = ({
     });
   }, []);
 
-  // Trigger fresh celebration whenever theme color changes
   useEffect(() => {
     targetColorRef.current.set(accentColor);
     secondaryColorRef.current.set(secondaryColor || theme.ringColor);
-    // Immediately jump 65% toward the new color so reindeer trails & side hearts match right on frame 1
     activeColorRef.current.lerp(targetColorRef.current, 0.65);
     if (colorBurstId > 0 && colorBurstId !== lastBurstIdRef.current) {
       lastBurstIdRef.current = colorBurstId;
@@ -564,7 +893,6 @@ const ChristmasReindeer: React.FC<Props> = ({
     const dt = Math.min(delta, 0.05);
     const globalT = state.clock.getElapsedTime();
 
-    // Snappy color glide so all hearts & trails closely match the new target color
     activeColorRef.current.lerp(targetColorRef.current, 1 - Math.exp(-dt * 10.0));
 
     if (elapsedRef.current < CELEBRATION_DURATION + 0.2) {
@@ -572,16 +900,22 @@ const ChristmasReindeer: React.FC<Props> = ({
     }
 
     const t = elapsedRef.current;
-    // Fast joyful fade-in (0 -> 0.42s), vibrant hold (0.42s -> 11.8s), graceful fade-out (11.8s -> 14.0s)
-    let env = 0;
+    let burstEnv = 0;
     if (t >= 0 && t < CELEBRATION_DURATION) {
-      const fadeIn = THREE.MathUtils.smoothstep(t, 0.0, 0.42);
+      const fadeIn = THREE.MathUtils.smoothstep(t, 0.0, 0.45);
       const fadeOut = 1 - THREE.MathUtils.smoothstep(t, CELEBRATION_DURATION - 2.2, CELEBRATION_DURATION);
-      env = fadeIn * fadeOut;
+      burstEnv = fadeIn * fadeOut;
     }
-    envelopeRef.current = env;
+    heartEnvRef.current = burstEnv;
+
+    const targetReindeerEnv = alwaysRun ? 1.0 : burstEnv;
+    reindeerEnvRef.current = THREE.MathUtils.lerp(reindeerEnvRef.current, targetReindeerEnv, 1 - Math.exp(-dt * 5.5));
+    if (reindeerEnvRef.current > 0.005) {
+      reindeerClockRef.current += dt;
+    }
 
     // 1. Animate Color-Matched 3D Sculpted Side Hearts
+    const env = heartEnvRef.current;
     if (heartsRootRef.current) {
       heartsRootRef.current.visible = env > 0.005;
       if (env > 0.005) {
@@ -605,7 +939,6 @@ const ChristmasReindeer: React.FC<Props> = ({
           );
           heartGroup.scale.setScalar(Math.max(0.001, s));
 
-          // Synchronize tube core, outer halo, soft fill, and sparkle ring with target theme color
           const [tubeMesh, haloMesh, fillMesh, sparklePts] = heartGroup.children as [
             THREE.Mesh,
             THREE.Mesh,
@@ -637,7 +970,7 @@ const ChristmasReindeer: React.FC<Props> = ({
       }
     }
 
-    // 2. Animate Expanding Color-Transformation Halo Shockwave
+    // 2. Expanding Color-Transformation Ring Pulse
     if (shockRingRef.current) {
       const waveProgress = THREE.MathUtils.clamp(t / 2.2, 0, 1);
       shockRingRef.current.visible = t >= 0 && t < 2.2;
@@ -650,7 +983,7 @@ const ChristmasReindeer: React.FC<Props> = ({
       }
     }
 
-    // 3. Animate Rising Color-Matched Mini Heart Shower Beside Tree
+    // 3. Rising Color-Matched Mini Heart Shower
     if (burstGroupRef.current) {
       burstGroupRef.current.visible = env > 0.005;
       if (env > 0.005) {
@@ -673,9 +1006,7 @@ const ChristmasReindeer: React.FC<Props> = ({
 
           const sp = child as THREE.Sprite;
           const mat = sp.material as THREE.SpriteMaterial;
-          mat.color
-            .copy(activeColorRef.current)
-            .lerp(secondaryColorRef.current, (idx % 3) * 0.18);
+          mat.color.copy(activeColorRef.current).lerp(secondaryColorRef.current, (idx % 3) * 0.18);
           mat.opacity = fade * 0.88;
         });
       }
@@ -684,19 +1015,21 @@ const ChristmasReindeer: React.FC<Props> = ({
 
   return (
     <group>
-      {/* 1. Four Iconic Christmas Reindeer Running Around the Tree */}
-      {REINDEER_CONFIGS.map((cfg) => (
-        <ArticulatedReindeer
+      {/* 1. Two Sculpted Organic 3D Celestial Crystal-Velvet Stags Soaring 360° Around the Tree */}
+      {STAG_ORBITS.map((cfg) => (
+        <SculptedStagActor
           key={cfg.id}
           cfg={cfg}
+          geos={reindeerGeos}
           trailTex={sparkleTex}
+          groundHaloTex={groundHaloTex}
           activeColor={activeColorRef.current}
-          elapsedRef={elapsedRef}
-          envelopeRef={envelopeRef}
+          elapsedRef={reindeerClockRef}
+          envelopeRef={reindeerEnvRef}
         />
       ))}
 
-      {/* 2. Sculpted 3D Color-Matched Luminous Hearts Flanking the Christmas Tree */}
+      {/* 2. Sculpted 3D Color-Matched Luminous Hearts Flanking Both Sides of the Tree */}
       <group ref={heartsRootRef} visible={false}>
         {SIDE_HEARTS.map((spec, idx) => (
           <group key={idx} position={spec.pos} rotation={spec.rot}>
@@ -747,7 +1080,7 @@ const ChristmasReindeer: React.FC<Props> = ({
         ))}
       </group>
 
-      {/* 3. Expanding Color-Transformation Ring Pulse Around Tree Base */}
+      {/* 3. Expanding Color-Transformation Ring Pulse */}
       <mesh ref={shockRingRef} position={[0, -6.2, 0]} rotation={[Math.PI / 2, 0, 0]} visible={false}>
         <torusGeometry args={[1, 0.045, 12, 96]} />
         <meshBasicMaterial
@@ -760,7 +1093,7 @@ const ChristmasReindeer: React.FC<Props> = ({
         />
       </mesh>
 
-      {/* 4. Rising Color-Matched Mini Heart Shower Framing Left & Right of Tree */}
+      {/* 4. Rising Color-Matched Mini Heart Shower */}
       <group ref={burstGroupRef} visible={false}>
         {burstItems.map((item, idx) => (
           <sprite key={idx} scale={[item.scale, item.scale, 1]}>

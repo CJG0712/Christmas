@@ -122,7 +122,9 @@ export interface SceneConfig {
   showOrnaments: boolean;
   showPhotoGlow: boolean;
   showRomanticOverlay: boolean; // 小爱心 + 若隐若现 I Love You
+  reindeerAlwaysRun: boolean;   // 常驻奔跑圣诞小鹿
   enableChimes: boolean;
-  finaleLabel: '小故，5201314' | 'PYQ，5201314';
-  loveMessage: string;
+  finaleLabel: string;          // 5201314 场景主标语（3D 粒子主字）
+  finaleSubtitle: string;       // 5201314 场景副标语/祝福语（3D 粒子副字）
+  loveMessage: string;          // 5201314 场景浪漫祝福寄语
 }

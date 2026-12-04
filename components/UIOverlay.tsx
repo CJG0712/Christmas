@@ -20,6 +20,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Images,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { AppMode, Gesture, HandData, SceneConfig, TelemetryData, ThemeId, ThemePalette } from '../types';
 import {
@@ -45,6 +47,9 @@ interface Props {
   telemetry: TelemetryData;
   onImageUpload: (e: React.ChangeEvent<HTMLInputElement>) => void;
   galleryImages: string[];
+  userImageCount: number;
+  hasRemovedDefaults: boolean;
+  onRestoreDefaults: () => void;
   onRemoveImage: (url: string) => void;
   audioName?: string;
   onAudioUpload?: (e: React.ChangeEvent<HTMLInputElement>) => void;
@@ -183,6 +188,9 @@ const UIOverlay: React.FC<Props> = ({
   telemetry,
   onImageUpload,
   galleryImages,
+  userImageCount,
+  hasRemovedDefaults,
+  onRestoreDefaults,
   onRemoveImage,
   audioName,
   onAudioUpload,
@@ -209,6 +217,7 @@ const UIOverlay: React.FC<Props> = ({
   const [showGuide, setShowGuide] = useState(false);
   const [showGallery, setShowGallery] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [dockHidden, setDockHidden] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const audioInputRef = useRef<HTMLInputElement>(null);
@@ -343,6 +352,16 @@ const UIOverlay: React.FC<Props> = ({
 
   return (
     <div className="absolute inset-0 pointer-events-none z-20 flex flex-col justify-between p-4 md:p-6 select-none">
+      {/* SHARED MULTI-PHOTO FILE INPUT (accessible from both Control Panel & Swipe Carousel bar) */}
+      <input
+        type="file"
+        ref={fileInputRef}
+        onChange={onImageUpload}
+        className="hidden"
+        multiple
+        accept="image/*"
+      />
+
       {/* FULL-STAGE 1:1 SILKY SWIPE CAPTURE LAYER WHEN 3D PHOTO CAROUSEL IS OPEN */}
       {carouselOpen && (
         <div
@@ -690,12 +709,12 @@ const UIOverlay: React.FC<Props> = ({
                 />
 
                 <SliderRow
-                  label="照片数量"
-                  valueLabel={`${Math.min(config.photoCount, galleryImages.length)} 张`}
+                  label="照片显示数量"
+                  valueLabel={`${Math.min(config.photoCount, galleryImages.length)} / ${galleryImages.length} 张`}
                   min={1}
-                  max={Math.max(8, galleryImages.length)}
+                  max={Math.max(12, galleryImages.length)}
                   step={1}
-                  value={Math.min(config.photoCount, Math.max(8, galleryImages.length))}
+                  value={Math.min(config.photoCount, Math.max(12, galleryImages.length))}
                   accent={accent}
                   onChange={(v) => setField('photoCount', v)}
                 />
@@ -766,21 +785,50 @@ const UIOverlay: React.FC<Props> = ({
                   <CheckToggle label="节日挂饰" checked={config.showOrnaments} accent={accent} onChange={(v) => setField('showOrnaments', v)} />
                   <CheckToggle label="照片炫光" checked={config.showPhotoGlow} accent={accent} onChange={(v) => setField('showPhotoGlow', v)} />
                   <CheckToggle label="浪漫心语" checked={config.showRomanticOverlay} accent={accent} onChange={(v) => setField('showRomanticOverlay', v)} />
+                  <CheckToggle label="常驻小鹿" checked={config.reindeerAlwaysRun} accent={accent} onChange={(v) => setField('reindeerAlwaysRun', v)} />
                   <CheckToggle label="轻铃音" checked={config.enableChimes} accent={accent} onChange={(v) => setField('enableChimes', v)} />
                 </div>
               </div>
 
-              {/* 5. 专属告白称呼、寄语、相册与换歌 */}
-              <div className="space-y-2.5 pt-2.5 border-t border-white/10">
-                <div className="text-[11px] font-medium text-white/80 tracking-wider">5201314 专属告白定制</div>
+              {/* 5. 5201314 场景标语、副标语与祝福语自由定制 */}
+              <div className="space-y-2 pt-2.5 border-t border-white/10">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-medium text-white/85 tracking-wider">5201314 标语与祝福语</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (carouselOpen) onCloseCarousel();
+                      setMode(AppMode.LOVE_5201314);
+                    }}
+                    className="px-2 py-0.5 rounded-full text-[10px] border cursor-pointer transition-all hover:brightness-110"
+                    style={{
+                      background: `${accent}26`,
+                      borderColor: `${accent}66`,
+                      color: '#ffffff',
+                    }}
+                  >
+                    预览 5201314
+                  </button>
+                </div>
+
+                {/* Quick 1-click presets */}
                 <div className="grid grid-cols-2 gap-1.5">
-                  {(['小故，5201314', 'PYQ，5201314'] as const).map((labelOpt) => {
-                    const active = config.finaleLabel === labelOpt;
+                  {[
+                    { label: '小故，5201314', sub: 'PYQ · I Love You' },
+                    { label: 'PYQ，5201314', sub: '小故 · I Love You' },
+                  ].map((preset) => {
+                    const active = config.finaleLabel === preset.label;
                     return (
                       <button
-                        key={labelOpt}
+                        key={preset.label}
                         type="button"
-                        onClick={() => setField('finaleLabel', labelOpt)}
+                        onClick={() => {
+                          setConfig((prev) => ({
+                            ...prev,
+                            finaleLabel: preset.label,
+                            finaleSubtitle: preset.sub,
+                          }));
+                        }}
                         className="py-1.5 px-2 rounded-lg text-[11px] border transition-all cursor-pointer"
                         style={
                           active
@@ -788,70 +836,145 @@ const UIOverlay: React.FC<Props> = ({
                             : { background: 'rgba(255,255,255,0.03)', borderColor: 'rgba(255,255,255,0.14)', color: 'rgba(255,255,255,0.72)' }
                         }
                       >
-                        {labelOpt}
+                        {preset.label}
                       </button>
                     );
                   })}
                 </div>
 
-                <input
-                  type="text"
-                  value={config.loveMessage}
-                  onChange={(e) => setField('loveMessage', e.target.value)}
-                  placeholder="输入写给她的专属告白寄语…"
-                  className="w-full rounded-lg px-2.5 py-1.5 text-[11px] outline-none"
-                  style={{
-                    background: 'rgba(255,255,255,0.05)',
-                    border: '1px solid rgba(255,255,255,0.18)',
-                    color: '#f8fafc',
-                  }}
-                />
+                <div className="space-y-1.5">
+                  <label className="block space-y-0.5">
+                    <span className="text-[10px] text-slate-300/70">主标语（3D 粒子主字，实时生效）</span>
+                    <input
+                      type="text"
+                      maxLength={24}
+                      value={config.finaleLabel}
+                      onChange={(e) => setField('finaleLabel', e.target.value)}
+                      placeholder="例如：小故，5201314"
+                      aria-label="5201314 主标语"
+                      className="w-full rounded-lg px-2.5 py-1.5 text-[11px] outline-none focus:ring-1"
+                      style={{
+                        background: 'rgba(255,255,255,0.06)',
+                        border: '1px solid rgba(255,255,255,0.2)',
+                        color: '#f8fafc',
+                      }}
+                    />
+                  </label>
 
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowGallery((v) => !v)}
-                    className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[11px] border text-white cursor-pointer"
-                    style={{ borderColor: `${accent}55`, background: `${accent}1e` }}
-                  >
-                    <ImageIcon size={12} /> 管理相册 ({galleryImages.length})
-                  </button>
-                  <input type="file" ref={audioInputRef} onChange={onAudioUpload} className="hidden" accept="audio/*" />
-                  <button
-                    type="button"
-                    onClick={() => audioInputRef.current?.click()}
-                    className="flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] border border-white/18 bg-white/[0.04] text-slate-100/85 hover:bg-white/10 cursor-pointer"
-                    title={audioName || '更换背景音乐'}
-                  >
-                    <Upload size={11} /> 换歌
-                  </button>
+                  <label className="block space-y-0.5">
+                    <span className="text-[10px] text-slate-300/70">副标语 / 粒子祝福（3D 粒子副字）</span>
+                    <input
+                      type="text"
+                      maxLength={32}
+                      value={config.finaleSubtitle}
+                      onChange={(e) => setField('finaleSubtitle', e.target.value)}
+                      placeholder="例如：PYQ · I Love You"
+                      aria-label="5201314 副标语"
+                      className="w-full rounded-lg px-2.5 py-1.5 text-[11px] outline-none focus:ring-1"
+                      style={{
+                        background: 'rgba(255,255,255,0.06)',
+                        border: '1px solid rgba(255,255,255,0.2)',
+                        color: '#f8fafc',
+                      }}
+                    />
+                  </label>
+
+                  <label className="block space-y-0.5">
+                    <span className="text-[10px] text-slate-300/70">场景浪漫祝福语（5201314 专属寄语）</span>
+                    <input
+                      type="text"
+                      maxLength={60}
+                      value={config.loveMessage}
+                      onChange={(e) => setField('loveMessage', e.target.value)}
+                      placeholder="输入写给她的专属告白祝福语…"
+                      aria-label="5201314 祝福语"
+                      className="w-full rounded-lg px-2.5 py-1.5 text-[11px] outline-none focus:ring-1"
+                      style={{
+                        background: 'rgba(255,255,255,0.06)',
+                        border: '1px solid rgba(255,255,255,0.2)',
+                        color: '#f8fafc',
+                      }}
+                    />
+                  </label>
                 </div>
 
-                {showGallery && (
-                  <div className="grid grid-cols-4 gap-1.5 pt-1 max-h-36 overflow-y-auto custom-scrollbar">
-                    <input type="file" ref={fileInputRef} onChange={onImageUpload} className="hidden" multiple accept="image/*" />
+                {/* 6. 上传更多照片 + 相册管理 + 换歌 */}
+                <div className="pt-2 border-t border-white/10 space-y-2">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-medium text-white/85">回忆相册（最多 36 张）</span>
+                    <span className="text-[10px] text-slate-300/65">已上传 {userImageCount} 张 · 共 {galleryImages.length} 张</span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="w-full flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-medium border text-white cursor-pointer transition-all hover:brightness-110"
+                    style={{
+                      background: `linear-gradient(135deg, ${accent}48, ${config.treeColor2}55)`,
+                      borderColor: `${accent}88`,
+                      boxShadow: `0 0 16px ${accent}30`,
+                    }}
+                  >
+                    <Plus size={14} /> 上传更多照片（支持多选）
+                  </button>
+
+                  <div className="flex gap-2">
                     <button
                       type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="aspect-square flex items-center justify-center rounded-lg border border-dashed border-white/30 text-white/70 hover:text-white cursor-pointer"
+                      onClick={() => setShowGallery((v) => !v)}
+                      className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[11px] border text-white cursor-pointer"
+                      style={{ borderColor: `${accent}55`, background: `${accent}1e` }}
                     >
-                      <Plus size={14} />
+                      <ImageIcon size={12} /> {showGallery ? '收起照片墙' : `管理照片 (${galleryImages.length})`}
                     </button>
-                    {galleryImages.map((img, idx) => (
-                      <div key={img + idx} className="relative group aspect-square rounded-lg overflow-hidden border border-white/15">
-                        <img src={img} alt={`mem-${idx}`} className="w-full h-full object-cover" />
-                        <button
-                          type="button"
-                          onClick={() => onRemoveImage(img)}
-                          className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
-                          style={{ background: 'rgba(3,8,22,0.72)', color: '#fda4af' }}
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      </div>
-                    ))}
+                    {hasRemovedDefaults && (
+                      <button
+                        type="button"
+                        onClick={onRestoreDefaults}
+                        className="px-2.5 py-1.5 rounded-lg text-[11px] border border-white/18 bg-white/[0.04] text-slate-100/85 hover:bg-white/10 cursor-pointer"
+                      >
+                        恢复默认图
+                      </button>
+                    )}
+                    <input type="file" ref={audioInputRef} onChange={onAudioUpload} className="hidden" accept="audio/*" />
+                    <button
+                      type="button"
+                      onClick={() => audioInputRef.current?.click()}
+                      className="flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] border border-white/18 bg-white/[0.04] text-slate-100/85 hover:bg-white/10 cursor-pointer"
+                      title={audioName || '更换背景音乐'}
+                    >
+                      <Upload size={11} /> 换歌
+                    </button>
                   </div>
-                )}
+
+                  {showGallery && (
+                    <div className="grid grid-cols-4 gap-1.5 pt-1 max-h-40 overflow-y-auto custom-scrollbar">
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        title="继续添加更多照片"
+                        className="aspect-square flex flex-col items-center justify-center gap-0.5 rounded-lg border border-dashed border-white/35 text-white/80 hover:text-white hover:border-white/70 cursor-pointer text-[9px]"
+                      >
+                        <Plus size={14} />
+                        <span>加照片</span>
+                      </button>
+                      {galleryImages.map((img, idx) => (
+                        <div key={img + idx} className="relative group aspect-square rounded-lg overflow-hidden border border-white/15">
+                          <img src={img} alt={`mem-${idx}`} className="w-full h-full object-cover" />
+                          <button
+                            type="button"
+                            onClick={() => onRemoveImage(img)}
+                            title="删除此照片"
+                            className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+                            style={{ background: 'rgba(3,8,22,0.72)', color: '#fda4af' }}
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
 
               <div className="pt-2 border-t border-white/10 flex items-center justify-between">
@@ -960,8 +1083,23 @@ const UIOverlay: React.FC<Props> = ({
         </>
       )}
 
-      {/* BOTTOM FORMATION DOCK + CAROUSEL FILMSTRIP */}
+      {/* BOTTOM FORMATION DOCK + CAROUSEL FILMSTRIP + 5201314 LIVE BLESSING CAPTION */}
       <div className="flex flex-col items-center gap-2 pointer-events-none relative z-30">
+        {mode === AppMode.LOVE_5201314 && !carouselOpen && config.loveMessage.trim() && (
+          <div
+            className="px-4 py-1.5 rounded-full backdrop-blur-xl text-xs md:text-[13px] tracking-[0.14em] text-center max-w-[88vw] truncate"
+            style={{
+              background: 'rgba(5, 10, 24, 0.56)',
+              border: `1px solid ${accent}48`,
+              color: theme.particleCore,
+              textShadow: `0 0 18px ${accent}aa`,
+              boxShadow: `0 8px 26px rgba(1,4,14,0.55)`,
+            }}
+          >
+            {config.loveMessage}
+          </div>
+        )}
+
         {carouselOpen && (
           <div
             className="pointer-events-auto flex items-center gap-2 px-3 py-1.5 rounded-2xl backdrop-blur-2xl animate-in fade-in slide-in-from-bottom-3"
@@ -974,7 +1112,7 @@ const UIOverlay: React.FC<Props> = ({
             <span className="text-[11px] text-slate-200/80 tabular-nums px-1.5">
               {activePhotoIndex + 1} / {photoTotal}
             </span>
-            <div className="flex items-center gap-1.5 max-w-[46vw] overflow-x-auto custom-scrollbar py-0.5">
+            <div className="flex items-center gap-1.5 max-w-[40vw] overflow-x-auto custom-scrollbar py-0.5">
               {visibleGalleryImages.map((imgUrl, idx) => {
                 const isCur = idx === activePhotoIndex;
                 return (
@@ -996,109 +1134,146 @@ const UIOverlay: React.FC<Props> = ({
                 );
               })}
             </div>
-            <span className="hidden md:inline text-[10px] text-slate-300/60 px-1">
-              左右拖动 / 挥手滑动切换
-            </span>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              title="上传更多照片到回忆相册（支持多选）"
+              className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] text-white cursor-pointer whitespace-nowrap shrink-0 transition-all hover:brightness-110"
+              style={{ background: `${accent}42`, border: `1px solid ${accent}88` }}
+            >
+              <Plus size={11} /> 上传更多照片
+            </button>
             <button
               type="button"
               onClick={onCloseCarousel}
-              className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] text-white/90 hover:text-white transition-colors cursor-pointer"
-              style={{ background: `${accent}35`, border: `1px solid ${accent}66` }}
+              className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] text-white/90 hover:text-white transition-colors cursor-pointer shrink-0"
+              style={{ background: 'rgba(255,255,255,0.1)', border: '1px solid rgba(255,255,255,0.22)' }}
             >
               <X size={11} /> 返回
             </button>
           </div>
         )}
 
-        <div
-          className="pointer-events-auto flex items-center justify-center gap-0.5 px-1.5 py-1.5 rounded-full backdrop-blur-2xl max-w-[96vw] overflow-x-auto custom-scrollbar"
-          style={{
-            background: 'rgba(5, 10, 24, 0.72)',
-            border: `1px solid ${accent}38`,
-            boxShadow: '0 12px 36px rgba(1, 4, 14, 0.62)',
-          }}
-        >
-          {MODE_BUTTONS.map(({ mode: btnMode, label, Icon }) => {
-            const active = mode === btnMode && !loveLockActive && !carouselOpen;
-            return (
-              <button
-                key={btnMode}
-                type="button"
-                onClick={() => {
-                  if (carouselOpen) onCloseCarousel();
-                  setMode(btnMode);
-                }}
-                className="flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11.5px] whitespace-nowrap shrink-0 transition-all duration-300 cursor-pointer"
-                style={
-                  active
-                    ? {
-                        background: `linear-gradient(135deg, ${accent}55, ${config.treeColor2}66)`,
-                        color: '#ffffff',
-                        boxShadow: `0 0 16px ${accent}48, inset 0 1px 0 rgba(255,255,255,0.22)`,
-                      }
-                    : { color: 'rgba(226, 232, 240, 0.76)' }
-                }
-              >
-                <Icon size={12} />
-                <span>{label}</span>
-              </button>
-            );
-          })}
-
-          <div className="w-px h-4 bg-white/15 mx-0.5 shrink-0" />
-
-          <button
-            type="button"
-            onClick={onTriggerHeartTheme}
-            title="模拟双手比心换色 + 圣诞小鹿奔跑 + 同色爱心"
-            className="flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11.5px] whitespace-nowrap shrink-0 transition-all duration-300 cursor-pointer hover:brightness-110"
+        {!dockHidden ? (
+          <div
+            className="pointer-events-auto flex items-center justify-center gap-0.5 px-1.5 py-1.5 rounded-full backdrop-blur-2xl max-w-[97vw] overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             style={{
-              background: `linear-gradient(135deg, ${accent}38, ${theme.ringColor}30)`,
-              border: `1px solid ${accent}66`,
-              color: '#ffffff',
+              background: 'rgba(5, 10, 24, 0.72)',
+              border: `1px solid ${accent}38`,
+              boxShadow: '0 12px 36px rgba(1, 4, 14, 0.62)',
             }}
           >
-            <Heart size={12} fill={accent} color={accent} />
-            <span>比心换色</span>
-          </button>
+            {MODE_BUTTONS.map(({ mode: btnMode, label, Icon }) => {
+              const active = mode === btnMode && !loveLockActive && !carouselOpen;
+              return (
+                <button
+                  key={btnMode}
+                  type="button"
+                  onClick={() => {
+                    if (carouselOpen) onCloseCarousel();
+                    setMode(btnMode);
+                  }}
+                  className="flex items-center gap-1 px-2 py-1.5 rounded-full text-[11px] whitespace-nowrap shrink-0 transition-all duration-300 cursor-pointer"
+                  style={
+                    active
+                      ? {
+                          background: `linear-gradient(135deg, ${accent}55, ${config.treeColor2}66)`,
+                          color: '#ffffff',
+                          boxShadow: `0 0 16px ${accent}48, inset 0 1px 0 rgba(255,255,255,0.22)`,
+                        }
+                      : { color: 'rgba(226, 232, 240, 0.76)' }
+                  }
+                >
+                  <Icon size={12} />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
 
+            <div className="w-px h-4 bg-white/15 mx-0.5 shrink-0" />
+
+            <button
+              type="button"
+              onClick={onTriggerHeartTheme}
+              title="模拟双手比心换色 + 圣诞小鹿奔跑 + 同色爱心"
+              className="flex items-center gap-1 px-2 py-1.5 rounded-full text-[11px] whitespace-nowrap shrink-0 transition-all duration-300 cursor-pointer hover:brightness-110"
+              style={{
+                background: `linear-gradient(135deg, ${accent}38, ${theme.ringColor}30)`,
+                border: `1px solid ${accent}66`,
+                color: '#ffffff',
+              }}
+            >
+              <Heart size={12} fill={accent} color={accent} />
+              <span>比心换色</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleCarousel}
+              title="打开丝滑左右滑动 3D 选照相册"
+              className="flex items-center gap-1 px-2 py-1.5 rounded-full text-[11px] whitespace-nowrap shrink-0 transition-all duration-300 cursor-pointer"
+              style={
+                carouselOpen
+                  ? {
+                      background: `linear-gradient(135deg, ${accent}66, ${config.treeColor2}77)`,
+                      color: '#ffffff',
+                      boxShadow: `0 0 16px ${accent}55`,
+                    }
+                  : { color: 'rgba(226, 232, 240, 0.85)' }
+              }
+            >
+              <Images size={12} />
+              <span>滑动选照</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleLoveLock}
+              className="flex items-center gap-1 px-2 py-1.5 rounded-full text-[11px] whitespace-nowrap shrink-0 transition-all duration-300 cursor-pointer"
+              style={
+                loveLockActive
+                  ? {
+                      background: 'linear-gradient(135deg, rgba(244,114,182,0.45), rgba(56,189,248,0.45))',
+                      color: '#ffffff',
+                      boxShadow: '0 0 18px rgba(244,114,182,0.4)',
+                    }
+                  : { color: loveUnlocked ? '#ffffff' : 'rgba(244, 182, 255, 0.9)' }
+              }
+            >
+              <Lock size={12} />
+              <span>{loveLockActive ? '退出密码' : '密码解锁'}</span>
+            </button>
+
+            <div className="w-px h-4 bg-white/15 mx-0.5 shrink-0" />
+
+            <button
+              type="button"
+              onClick={() => setDockHidden(true)}
+              title="隐藏底部调节栏"
+              aria-label="隐藏底部调节栏"
+              className="flex items-center gap-1 px-2 py-1.5 rounded-full text-[11px] whitespace-nowrap shrink-0 text-slate-300/75 hover:text-white hover:bg-white/10 transition-all cursor-pointer"
+            >
+              <EyeOff size={12} />
+              <span>隐藏</span>
+            </button>
+          </div>
+        ) : (
           <button
             type="button"
-            onClick={onToggleCarousel}
-            title="打开丝滑左右滑动 3D 选照相册"
-            className="flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11.5px] whitespace-nowrap shrink-0 transition-all duration-300 cursor-pointer"
-            style={
-              carouselOpen
-                ? {
-                    background: `linear-gradient(135deg, ${accent}66, ${config.treeColor2}77)`,
-                    color: '#ffffff',
-                    boxShadow: `0 0 16px ${accent}55`,
-                  }
-                : { color: 'rgba(226, 232, 240, 0.85)' }
-            }
+            onClick={() => setDockHidden(false)}
+            title="显示底部调节栏"
+            aria-label="显示底部调节栏"
+            className="fixed bottom-4 right-5 z-30 pointer-events-auto flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] backdrop-blur-xl text-slate-100/85 hover:text-white transition-all cursor-pointer hover:scale-105"
+            style={{
+              background: 'rgba(5, 10, 24, 0.62)',
+              border: `1px solid ${accent}48`,
+              boxShadow: `0 8px 24px rgba(1,4,14,0.55)`,
+            }}
           >
-            <Images size={12} />
-            <span>滑动选照</span>
+            <Eye size={12} />
+            <span>显示底栏</span>
           </button>
-
-          <button
-            type="button"
-            onClick={onToggleLoveLock}
-            className="flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11.5px] whitespace-nowrap shrink-0 transition-all duration-300 cursor-pointer"
-            style={
-              loveLockActive
-                ? {
-                    background: 'linear-gradient(135deg, rgba(244,114,182,0.45), rgba(56,189,248,0.45))',
-                    color: '#ffffff',
-                    boxShadow: '0 0 18px rgba(244,114,182,0.4)',
-                  }
-                : { color: loveUnlocked ? '#ffffff' : 'rgba(244, 182, 255, 0.9)' }
-            }
-          >
-            <Lock size={12} />
-            <span>{loveLockActive ? '退出密码' : '密码解锁'}</span>
-          </button>
-        </div>
+        )}
       </div>
     </div>
   );

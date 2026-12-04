@@ -22,6 +22,8 @@ interface Props {
   theme: ThemePalette;
   images: string[];
   colorBurstId: number;
+  finaleLabel: string;
+  finaleSubtitle: string;
   carouselOpen: boolean;
   activePhotoIndex: number;
   carouselDragOffsetRef: React.MutableRefObject<number>;
@@ -38,6 +40,8 @@ const SceneContent: React.FC<Props> = ({
   config,
   theme,
   images,
+  finaleLabel,
+  finaleSubtitle,
   carouselOpen,
   activePhotoIndex,
   carouselDragOffsetRef,
@@ -102,7 +106,8 @@ const SceneContent: React.FC<Props> = ({
         treeBrightness={config.treeBrightness}
         nebulaBrightness={config.nebulaBrightness}
         sparkleIntensity={config.sparkleIntensity}
-        finaleLabel={config.finaleLabel}
+        finaleLabel={finaleLabel}
+        finaleSubtitle={finaleSubtitle}
       />
       <Ornaments
         mode={mode}
@@ -150,6 +155,8 @@ const Experience: React.FC<Props> = ({
   theme,
   images,
   colorBurstId,
+  finaleLabel,
+  finaleSubtitle,
   carouselOpen,
   activePhotoIndex,
   carouselDragOffsetRef,
@@ -211,6 +218,7 @@ const Experience: React.FC<Props> = ({
           theme={theme}
           accentColor={config.treeColor1}
           secondaryColor={config.auroraColor}
+          alwaysRun={config.reindeerAlwaysRun}
         />
 
         <SceneContent
@@ -221,6 +229,8 @@ const Experience: React.FC<Props> = ({
           theme={theme}
           images={images}
           colorBurstId={colorBurstId}
+          finaleLabel={finaleLabel}
+          finaleSubtitle={finaleSubtitle}
           carouselOpen={carouselOpen}
           activePhotoIndex={activePhotoIndex}
           carouselDragOffsetRef={carouselDragOffsetRef}

@@ -26,7 +26,9 @@ function createRng(seed = 20261225) {
 
 interface TextLineSpec {
   text: string;
-  font: string;
+  fontSize: number;
+  fontStyle: string;
+  fontFamily: string;
   yRatio: number;
 }
 
@@ -56,9 +58,18 @@ function sampleTextPoints(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
+  const maxLineWidth = width * 0.90;
   for (const line of lines) {
-    ctx.font = line.font;
-    ctx.fillText(line.text, width / 2, height * line.yRatio);
+    const cleanText = line.text.trim();
+    if (!cleanText) continue;
+    let sizePx = line.fontSize;
+    ctx.font = `${line.fontStyle} ${sizePx}px ${line.fontFamily}`;
+    const measured = ctx.measureText(cleanText).width;
+    if (measured > maxLineWidth && measured > 1) {
+      sizePx = Math.max(30, Math.floor(sizePx * (maxLineWidth / measured)));
+      ctx.font = `${line.fontStyle} ${sizePx}px ${line.fontFamily}`;
+    }
+    ctx.fillText(cleanText, width / 2, height * line.yRatio);
   }
 
   const img = ctx.getImageData(0, 0, width, height).data;
@@ -103,7 +114,8 @@ function sampleTextPoints(
  */
 export function buildParticleTargets(
   count: number,
-  finaleLabel: '小故，5201314' | 'PYQ，5201314' = '小故，5201314'
+  finaleLabel = '小故，5201314',
+  finaleSubtitle = 'PYQ · I Love You'
 ): ParticleTargets {
   const rand = createRng(12252026);
 
@@ -127,8 +139,20 @@ export function buildParticleTargets(
 
   const merryPts = sampleTextPoints(
     [
-      { text: 'Merry', font: 'italic 600 118px "Snell Roundhand", "Segoe Script", "Didot", Georgia, serif', yRatio: 0.34 },
-      { text: 'Christmas', font: 'italic 600 124px "Snell Roundhand", "Segoe Script", "Didot", Georgia, serif', yRatio: 0.68 },
+      {
+        text: 'Merry',
+        fontSize: 118,
+        fontStyle: 'italic 600',
+        fontFamily: '"Snell Roundhand", "Segoe Script", "Didot", Georgia, serif',
+        yRatio: 0.34,
+      },
+      {
+        text: 'Christmas',
+        fontSize: 124,
+        fontStyle: 'italic 600',
+        fontFamily: '"Snell Roundhand", "Segoe Script", "Didot", Georgia, serif',
+        yRatio: 0.68,
+      },
     ],
     textParticleCount,
     11.4,
@@ -139,8 +163,20 @@ export function buildParticleTargets(
 
   const pts520 = sampleTextPoints(
     [
-      { text: '520', font: 'italic 600 202px "Didot", "Bodoni MT", Georgia, serif', yRatio: 0.44 },
-      { text: 'I Love You', font: 'italic 500 68px "Snell Roundhand", "Segoe Script", "Brush Script MT", Georgia, serif', yRatio: 0.80 },
+      {
+        text: '520',
+        fontSize: 202,
+        fontStyle: 'italic 600',
+        fontFamily: '"Didot", "Bodoni MT", Georgia, serif',
+        yRatio: 0.44,
+      },
+      {
+        text: 'I Love You',
+        fontSize: 68,
+        fontStyle: 'italic 500',
+        fontFamily: '"Snell Roundhand", "Segoe Script", "Brush Script MT", Georgia, serif',
+        yRatio: 0.80,
+      },
     ],
     textParticleCount,
     11.4,
@@ -151,8 +187,20 @@ export function buildParticleTargets(
 
   const pts1314 = sampleTextPoints(
     [
-      { text: '1314', font: 'italic 600 186px "Didot", "Bodoni MT", Georgia, serif', yRatio: 0.44 },
-      { text: 'I Love You Forever', font: 'italic 500 58px "Snell Roundhand", "Segoe Script", "Brush Script MT", Georgia, serif', yRatio: 0.80 },
+      {
+        text: '1314',
+        fontSize: 186,
+        fontStyle: 'italic 600',
+        fontFamily: '"Didot", "Bodoni MT", Georgia, serif',
+        yRatio: 0.44,
+      },
+      {
+        text: 'I Love You Forever',
+        fontSize: 58,
+        fontStyle: 'italic 500',
+        fontFamily: '"Snell Roundhand", "Segoe Script", "Brush Script MT", Georgia, serif',
+        yRatio: 0.80,
+      },
     ],
     textParticleCount,
     12.8,
@@ -161,22 +209,36 @@ export function buildParticleTargets(
     rand
   );
 
-  const isXiaoGu = finaleLabel === '小故，5201314';
+  const safeMain = finaleLabel.trim() || '小故，5201314';
+  const safeSub = finaleSubtitle.trim();
+  const hasCjkMain = /[\u4e00-\u9fff]/.test(safeMain);
+  const hasCjkSub = /[\u4e00-\u9fff]/.test(safeSub);
+
+  const finaleLines: TextLineSpec[] = [
+    {
+      text: safeMain,
+      fontSize: hasCjkMain ? 116 : 124,
+      fontStyle: hasCjkMain ? '600' : 'italic 600',
+      fontFamily: hasCjkMain
+        ? '"Kaiti SC", "STKaiti", "KaiTi", "Songti SC", "Didot", Georgia, serif'
+        : '"Didot", "Bodoni MT", "Palatino Linotype", Georgia, serif',
+      yRatio: safeSub ? 0.42 : 0.52,
+    },
+  ];
+  if (safeSub) {
+    finaleLines.push({
+      text: safeSub,
+      fontSize: hasCjkSub ? 56 : 58,
+      fontStyle: hasCjkSub ? '500' : 'italic 500',
+      fontFamily: hasCjkSub
+        ? '"Kaiti SC", "STKaiti", "KaiTi", "Songti SC", Georgia, serif'
+        : '"Snell Roundhand", "Segoe Script", "Kaiti SC", "STKaiti", Georgia, serif',
+      yRatio: 0.77,
+    });
+  }
+
   const pts5201314 = sampleTextPoints(
-    [
-      {
-        text: finaleLabel,
-        font: isXiaoGu
-          ? '600 118px "Kaiti SC", "STKaiti", "KaiTi", "Songti SC", "Didot", Georgia, serif'
-          : 'italic 600 124px "Didot", "Bodoni MT", "Palatino Linotype", Georgia, serif',
-        yRatio: 0.42,
-      },
-      {
-        text: isXiaoGu ? 'PYQ · I Love You' : '小故 · I Love You',
-        font: 'italic 500 56px "Snell Roundhand", "Segoe Script", "Kaiti SC", "STKaiti", Georgia, serif',
-        yRatio: 0.77,
-      },
-    ],
+    finaleLines,
     textParticleCount,
     14.6,
     5.6,

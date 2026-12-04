@@ -249,8 +249,10 @@ export const createDefaultConfig = (liteMode = false): SceneConfig => {
     showOrnaments: true,
     showPhotoGlow: true,
     showRomanticOverlay: true,
+    reindeerAlwaysRun: false,
     enableChimes: true,
     finaleLabel: '小故，5201314',
+    finaleSubtitle: 'PYQ · I Love You',
     loveMessage: '小故，岁岁常欢愉，年年皆胜意 · 5201314',
   };
 };
