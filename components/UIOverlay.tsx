@@ -17,6 +17,9 @@ import {
   Check,
   Image as ImageIcon,
   Palette,
+  ChevronLeft,
+  ChevronRight,
+  Images,
 } from 'lucide-react';
 import { AppMode, Gesture, HandData, SceneConfig, TelemetryData, ThemeId, ThemePalette } from '../types';
 import {
@@ -52,6 +55,19 @@ interface Props {
   loveUnlocked: boolean;
   onToggleLoveLock: () => void;
   onManualLockStep: () => void;
+  // Two-hand heart color switch + celebration banner
+  onTriggerHeartTheme: () => void;
+  themeToast: string | null;
+  // Silky 3D left/right swipe photo carousel
+  visibleGalleryImages: string[];
+  carouselOpen: boolean;
+  activePhotoIndex: number;
+  carouselDragOffsetRef: React.MutableRefObject<number>;
+  carouselDraggingRef: React.MutableRefObject<boolean>;
+  onToggleCarousel: () => void;
+  onCloseCarousel: () => void;
+  onSwipePhoto: (direction: 'prev' | 'next') => void;
+  onJumpPhoto: (index: number) => void;
 }
 
 const MODE_BUTTONS: { mode: AppMode; label: string; Icon: React.ComponentType<{ size?: number }> }[] = [
@@ -177,6 +193,17 @@ const UIOverlay: React.FC<Props> = ({
   loveUnlocked,
   onToggleLoveLock,
   onManualLockStep,
+  onTriggerHeartTheme,
+  themeToast,
+  visibleGalleryImages,
+  carouselOpen,
+  activePhotoIndex,
+  carouselDragOffsetRef,
+  carouselDraggingRef,
+  onToggleCarousel,
+  onCloseCarousel,
+  onSwipePhoto,
+  onJumpPhoto,
 }) => {
   const [showSettings, setShowSettings] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
@@ -186,6 +213,15 @@ const UIOverlay: React.FC<Props> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const audioInputRef = useRef<HTMLInputElement>(null);
   const cursorElRef = useRef<HTMLDivElement>(null);
+  const swipePointerRef = useRef<{
+    active: boolean;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    lastX: number;
+    startTs: number;
+  }>({ active: false, pointerId: -1, startX: 0, startY: 0, lastX: 0, startTs: 0 });
+  const lastWheelTsRef = useRef(0);
 
   useEffect(() => {
     if (!handTrackingEnabled) return;
@@ -228,9 +264,97 @@ const UIOverlay: React.FC<Props> = ({
   const meta = MODE_META[mode];
   const expectedDigit = LOVE_SEQUENCE[loveLockStep] ?? '4';
   const accent = config.treeColor1 || theme.ringColor;
+  const photoTotal = Math.max(visibleGalleryImages.length, 1);
+
+  const handleSwipePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    swipePointerRef.current = {
+      active: true,
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      lastX: e.clientX,
+      startTs: performance.now(),
+    };
+    carouselDraggingRef.current = true;
+  };
+
+  const handleSwipePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const st = swipePointerRef.current;
+    if (!st.active || st.pointerId !== e.pointerId) return;
+    st.lastX = e.clientX;
+    const dx = e.clientX - st.startX;
+    // 1:1 smooth elastic drag offset across 3D Cover-Flow cards
+    const pxPerCard = Math.max(180, Math.min(280, window.innerWidth * 0.24));
+    carouselDragOffsetRef.current = -dx / pxPerCard;
+  };
+
+  const finishSwipePointer = (e: React.PointerEvent<HTMLDivElement>, cancelled = false) => {
+    const st = swipePointerRef.current;
+    if (!st.active || st.pointerId !== e.pointerId) return;
+    st.active = false;
+    carouselDraggingRef.current = false;
+    try {
+      e.currentTarget.releasePointerCapture?.(e.pointerId);
+    } catch {}
+
+    const dx = e.clientX - st.startX;
+    const dy = e.clientY - st.startY;
+    const dt = Math.max(16, performance.now() - st.startTs);
+    const vx = dx / dt;
+    const pxPerCard = Math.max(180, Math.min(280, window.innerWidth * 0.24));
+
+    if (!cancelled) {
+      if (dx < -46 || vx < -0.32) {
+        // C1-continuous handoff: shift dragOffset by -1 as activePhotoIndex increments by +1
+        carouselDragOffsetRef.current = -dx / pxPerCard - 1;
+        onSwipePhoto('next');
+        return;
+      }
+      if (dx > 46 || vx > 0.32) {
+        carouselDragOffsetRef.current = -dx / pxPerCard + 1;
+        onSwipePhoto('prev');
+        return;
+      }
+      // Clean quick tap without dragging: tap left/right side flips directly to neighbor card, tap outer margins closes
+      if (Math.abs(dx) < 9 && Math.abs(dy) < 9 && dt < 260) {
+        const rx = e.clientX / Math.max(window.innerWidth, 1);
+        const ry = e.clientY / Math.max(window.innerHeight, 1);
+        if (ry < 0.18 || ry > 0.80) {
+          onCloseCarousel();
+        } else if (rx < 0.34) {
+          onSwipePhoto('prev');
+        } else if (rx > 0.66) {
+          onSwipePhoto('next');
+        }
+      }
+    }
+  };
+
+  const handleSwipeWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    const now = performance.now();
+    if (now - lastWheelTsRef.current < 210) return;
+    const primaryDelta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    if (Math.abs(primaryDelta) < 12) return;
+    lastWheelTsRef.current = now;
+    onSwipePhoto(primaryDelta > 0 ? 'next' : 'prev');
+  };
 
   return (
     <div className="absolute inset-0 pointer-events-none z-20 flex flex-col justify-between p-4 md:p-6 select-none">
+      {/* FULL-STAGE 1:1 SILKY SWIPE CAPTURE LAYER WHEN 3D PHOTO CAROUSEL IS OPEN */}
+      {carouselOpen && (
+        <div
+          className="fixed inset-0 z-10 pointer-events-auto cursor-grab active:cursor-grabbing touch-none"
+          onPointerDown={handleSwipePointerDown}
+          onPointerMove={handleSwipePointerMove}
+          onPointerUp={(e) => finishSwipePointer(e, false)}
+          onPointerCancel={(e) => finishSwipePointer(e, true)}
+          onWheel={handleSwipeWheel}
+          aria-label="左右滑动切换照片"
+        />
+      )}
       {/* Hand Reticle Cursor */}
       {handTrackingEnabled && (
         <div
@@ -254,7 +378,7 @@ const UIOverlay: React.FC<Props> = ({
       )}
 
       {/* TOP BAR */}
-      <div className="flex items-start justify-between gap-4 relative">
+      <div className="flex items-start justify-between gap-4 relative z-30">
         {/* Top-Left Brand + Poetic Dedication */}
         <div className="pointer-events-auto hidden sm:block">
           <h1
@@ -297,6 +421,22 @@ const UIOverlay: React.FC<Props> = ({
                 : meta.gestureLabel}
             </span>
           </div>
+
+          {/* Two-Hand Heart Color-Change & Reindeer Run Celebration Toast */}
+          {themeToast && (
+            <div
+              className="px-3 py-1 rounded-full backdrop-blur-2xl text-[11px] font-medium flex items-center gap-1.5 whitespace-nowrap animate-in fade-in slide-in-from-top-2"
+              style={{
+                background: `linear-gradient(135deg, ${accent}38, rgba(6,12,28,0.88))`,
+                border: `1px solid ${accent}88`,
+                boxShadow: `0 0 24px ${accent}55`,
+                color: '#ffffff',
+              }}
+            >
+              <Heart size={11} fill={accent} color={accent} />
+              <span>{themeToast}</span>
+            </div>
+          )}
 
           {loveLockActive && (
             <div
@@ -738,20 +878,35 @@ const UIOverlay: React.FC<Props> = ({
               }}
             >
               <div className="flex items-center justify-between pb-2 mb-3 border-b border-white/10">
-                <h3 className="text-xs font-semibold text-white tracking-wider">八手势防混淆说明</h3>
+                <h3 className="text-xs font-semibold text-white tracking-wider">双手 + 单手防混淆手势指南</h3>
                 <button type="button" onClick={() => setShowGuide(false)} className="text-slate-300/60 hover:text-white cursor-pointer">
                   <X size={15} />
                 </button>
               </div>
               <div className="space-y-2 text-[11px] text-slate-100/80 leading-relaxed">
-                <div className="rounded-xl p-2.5 bg-white/[0.05] border border-white/12">
-                  <div className="text-white font-medium mb-1">1. 隔空捏合放大照片（独立手势，不与数字冲突）</div>
-                  <p className="text-slate-200/75">
-                    <strong>OK 捏合</strong>：拇指与食指指尖相触，中指、无名指、小指（至少两指）伸直。瞄准照片捏住即拉近特写，松开即优雅归位。
+                <div
+                  className="rounded-xl p-2.5 border"
+                  style={{ background: `${accent}18`, borderColor: `${accent}55` }}
+                >
+                  <div className="text-white font-medium mb-1">1. 双手合并比心（🫶）换色 + 圣诞小鹿奔跑</div>
+                  <p className="text-slate-200/80">
+                    双手食指指尖与大拇指指尖相对合成<strong>爱心轮廓</strong>，即可切换下一套热门配色，同时召唤<strong>4 只圣诞小鹿绕树奔跑</strong>并在树旁绽放<strong>同色系立体爱心</strong>。
                   </p>
                 </div>
                 <div className="rounded-xl p-2.5 bg-white/[0.05] border border-white/12">
-                  <div className="text-white font-medium mb-1">2. 5201314 爱的密码解锁仪式</div>
+                  <div className="text-white font-medium mb-1">2. 左右挥手 / 滑动丝滑选照</div>
+                  <p className="text-slate-200/75">
+                    单手水平<strong>向左 / 向右轻挥</strong>即可丝滑切换下一张 / 上一张 3D 照片；也支持鼠标/触屏 <strong>1:1 左右拖拽</strong>、滚轮或键盘 <strong>← / →</strong>。
+                  </p>
+                </div>
+                <div className="rounded-xl p-2.5 bg-white/[0.05] border border-white/12">
+                  <div className="text-white font-medium mb-1">3. 隔空 OK 捏合放大照片（独立不冲突）</div>
+                  <p className="text-slate-200/75">
+                    <strong>OK 捏合</strong>：拇指与食指相触，其余至少两指伸直。瞄准照片捏住即拉近特写，松开即优雅归位。
+                  </p>
+                </div>
+                <div className="rounded-xl p-2.5 bg-white/[0.05] border border-white/12">
+                  <div className="text-white font-medium mb-1">4. 5201314 爱的密码解锁仪式</div>
                   <p className="text-slate-200/75">
                     比出 <strong>爱你手势（拇指+食指+小指伸直，中指与无名指弯曲）</strong>，依次比出 <strong>5 → 2 → 0 → 1 → 3 → 1 → 4</strong> 伴随轻铃音点亮七颗星辰，终章绽放 <strong>{config.finaleLabel}</strong> 专属告白星海。
                   </p>
@@ -770,10 +925,93 @@ const UIOverlay: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* BOTTOM FORMATION DOCK */}
-      <div className="flex flex-col items-center gap-2 pointer-events-none">
+      {/* SILKY 3D PHOTO CAROUSEL SIDE ARROWS & FILMSTRIP CONTROLS */}
+      {carouselOpen && (
+        <>
+          <button
+            type="button"
+            onClick={() => onSwipePhoto('prev')}
+            aria-label="上一张照片"
+            className="fixed left-4 md:left-8 top-1/2 -translate-y-1/2 z-30 pointer-events-auto w-11 h-11 rounded-full flex items-center justify-center backdrop-blur-xl transition-all hover:scale-110 active:scale-95 cursor-pointer"
+            style={{
+              background: 'rgba(6, 12, 28, 0.72)',
+              border: `1px solid ${accent}66`,
+              color: '#ffffff',
+              boxShadow: `0 10px 28px rgba(1,4,14,0.6), 0 0 18px ${accent}33`,
+            }}
+          >
+            <ChevronLeft size={22} />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onSwipePhoto('next')}
+            aria-label="下一张照片"
+            className="fixed right-4 md:right-8 top-1/2 -translate-y-1/2 z-30 pointer-events-auto w-11 h-11 rounded-full flex items-center justify-center backdrop-blur-xl transition-all hover:scale-110 active:scale-95 cursor-pointer"
+            style={{
+              background: 'rgba(6, 12, 28, 0.72)',
+              border: `1px solid ${accent}66`,
+              color: '#ffffff',
+              boxShadow: `0 10px 28px rgba(1,4,14,0.6), 0 0 18px ${accent}33`,
+            }}
+          >
+            <ChevronRight size={22} />
+          </button>
+        </>
+      )}
+
+      {/* BOTTOM FORMATION DOCK + CAROUSEL FILMSTRIP */}
+      <div className="flex flex-col items-center gap-2 pointer-events-none relative z-30">
+        {carouselOpen && (
+          <div
+            className="pointer-events-auto flex items-center gap-2 px-3 py-1.5 rounded-2xl backdrop-blur-2xl animate-in fade-in slide-in-from-bottom-3"
+            style={{
+              background: 'rgba(5, 10, 24, 0.82)',
+              border: `1px solid ${accent}50`,
+              boxShadow: `0 12px 32px rgba(1, 4, 14, 0.72), 0 0 22px ${accent}22`,
+            }}
+          >
+            <span className="text-[11px] text-slate-200/80 tabular-nums px-1.5">
+              {activePhotoIndex + 1} / {photoTotal}
+            </span>
+            <div className="flex items-center gap-1.5 max-w-[46vw] overflow-x-auto custom-scrollbar py-0.5">
+              {visibleGalleryImages.map((imgUrl, idx) => {
+                const isCur = idx === activePhotoIndex;
+                return (
+                  <button
+                    key={imgUrl + idx}
+                    type="button"
+                    onClick={() => onJumpPhoto(idx)}
+                    aria-label={`切换到第 ${idx + 1} 张照片`}
+                    className="relative w-8 h-8 rounded-lg overflow-hidden shrink-0 transition-all duration-200 cursor-pointer"
+                    style={{
+                      border: isCur ? `2px solid ${accent}` : '1px solid rgba(255,255,255,0.2)',
+                      transform: isCur ? 'scale(1.12)' : 'scale(0.94)',
+                      opacity: isCur ? 1 : 0.62,
+                      boxShadow: isCur ? `0 0 12px ${accent}77` : 'none',
+                    }}
+                  >
+                    <img src={imgUrl} alt={`thumb-${idx + 1}`} className="w-full h-full object-cover" />
+                  </button>
+                );
+              })}
+            </div>
+            <span className="hidden md:inline text-[10px] text-slate-300/60 px-1">
+              左右拖动 / 挥手滑动切换
+            </span>
+            <button
+              type="button"
+              onClick={onCloseCarousel}
+              className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] text-white/90 hover:text-white transition-colors cursor-pointer"
+              style={{ background: `${accent}35`, border: `1px solid ${accent}66` }}
+            >
+              <X size={11} /> 返回
+            </button>
+          </div>
+        )}
+
         <div
-          className="pointer-events-auto flex flex-wrap items-center justify-center gap-1 p-1.5 rounded-full backdrop-blur-2xl"
+          className="pointer-events-auto flex items-center justify-center gap-0.5 px-1.5 py-1.5 rounded-full backdrop-blur-2xl max-w-[96vw] overflow-x-auto custom-scrollbar"
           style={{
             background: 'rgba(5, 10, 24, 0.72)',
             border: `1px solid ${accent}38`,
@@ -781,13 +1019,16 @@ const UIOverlay: React.FC<Props> = ({
           }}
         >
           {MODE_BUTTONS.map(({ mode: btnMode, label, Icon }) => {
-            const active = mode === btnMode && !loveLockActive;
+            const active = mode === btnMode && !loveLockActive && !carouselOpen;
             return (
               <button
                 key={btnMode}
                 type="button"
-                onClick={() => setMode(btnMode)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs transition-all duration-300 cursor-pointer"
+                onClick={() => {
+                  if (carouselOpen) onCloseCarousel();
+                  setMode(btnMode);
+                }}
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11.5px] whitespace-nowrap shrink-0 transition-all duration-300 cursor-pointer"
                 style={
                   active
                     ? {
@@ -804,12 +1045,46 @@ const UIOverlay: React.FC<Props> = ({
             );
           })}
 
-          <div className="w-px h-4 bg-white/15 mx-0.5" />
+          <div className="w-px h-4 bg-white/15 mx-0.5 shrink-0" />
+
+          <button
+            type="button"
+            onClick={onTriggerHeartTheme}
+            title="模拟双手比心换色 + 圣诞小鹿奔跑 + 同色爱心"
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11.5px] whitespace-nowrap shrink-0 transition-all duration-300 cursor-pointer hover:brightness-110"
+            style={{
+              background: `linear-gradient(135deg, ${accent}38, ${theme.ringColor}30)`,
+              border: `1px solid ${accent}66`,
+              color: '#ffffff',
+            }}
+          >
+            <Heart size={12} fill={accent} color={accent} />
+            <span>比心换色</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleCarousel}
+            title="打开丝滑左右滑动 3D 选照相册"
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11.5px] whitespace-nowrap shrink-0 transition-all duration-300 cursor-pointer"
+            style={
+              carouselOpen
+                ? {
+                    background: `linear-gradient(135deg, ${accent}66, ${config.treeColor2}77)`,
+                    color: '#ffffff',
+                    boxShadow: `0 0 16px ${accent}55`,
+                  }
+                : { color: 'rgba(226, 232, 240, 0.85)' }
+            }
+          >
+            <Images size={12} />
+            <span>滑动选照</span>
+          </button>
 
           <button
             type="button"
             onClick={onToggleLoveLock}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs transition-all duration-300 cursor-pointer"
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11.5px] whitespace-nowrap shrink-0 transition-all duration-300 cursor-pointer"
             style={
               loveLockActive
                 ? {

@@ -322,6 +322,7 @@ export const GESTURE_LABEL_CN: Record<Gesture, string> = {
   [Gesture.FIVE]: '五指张开（5）',
   [Gesture.PINCH]: '捏合 · 放大照片',
   [Gesture.LOVE_SIGN]: '爱你手势 · 5201314',
+  [Gesture.TWO_HAND_HEART]: '双手比心 · 切换主题色',
 };
 
 const generateWinterMemoryCard = (

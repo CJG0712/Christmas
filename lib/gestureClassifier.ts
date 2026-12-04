@@ -109,3 +109,114 @@ export function classifyHandGesture(
   // Transitional / ambiguous pose: hold previous state without misfiring
   return { gesture: null, isPinching: false, fingerMask, pinchNorm };
 }
+
+export interface TwoHandHeartResult {
+  isHeart: boolean;
+  centerX: number;
+  centerY: number;
+  upperDistNorm: number;
+  thumbDistNorm: number;
+  lobeSpanNorm: number;
+}
+
+/**
+ * Mathematically verified Two-Hand Heart (🫶 双手合并比心) detector over two MediaPipe 21-landmark hands.
+ *
+ * Geometric invariants:
+ * 1. Scale consistency: both detected hands belong to a comparable camera depth (minPalm/maxPalm > 0.50).
+ * 2. Upper heart arch touch: left/right index (or middle) fingertips meet near the top arch (< 0.78 palmRef).
+ * 3. Lower heart point touch: left/right thumb tips meet at the bottom V point (< 0.78 palmRef).
+ * 4. Vertical polarity: upper arch is clearly above lower thumb junction (avgThumbY - avgUpperY > 0.16 palmRef).
+ * 5. Heart cavity & outward lobes: palms/knuckles (lm[5], lm[9]) bow outward wider than the tip contacts
+ *    (palmSpanX > 0.62, mcpSpanX > 0.45, and palmSpanX > max(upperGapX, thumbGapX) + 0.28),
+ *    strictly rejecting flat prayer hands (🙏), clapping (👏), side-by-side open hands, and twin fists.
+ * 6. Non-collapsed interior: each hand's upper arch tip is separated from its own thumb tip (> 0.24 palm).
+ */
+export function classifyTwoHandHeart(
+  lmA: Landmark3D[],
+  lmB: Landmark3D[]
+): TwoHandHeartResult {
+  const fallback: TwoHandHeartResult = {
+    isHeart: false,
+    centerX: 0.5,
+    centerY: 0.5,
+    upperDistNorm: 99,
+    thumbDistNorm: 99,
+    lobeSpanNorm: 0,
+  };
+
+  if (!lmA || !lmB || lmA.length < 21 || lmB.length < 21) return fallback;
+
+  const palmA = Math.max(dist2D(lmA[0], lmA[9]), 0.035);
+  const palmB = Math.max(dist2D(lmB[0], lmB[9]), 0.035);
+  const palmRef = 0.5 * (palmA + palmB);
+
+  const scaleRatio = Math.min(palmA, palmB) / Math.max(palmA, palmB);
+  if (scaleRatio < 0.50) return fallback;
+
+  // Pick closest upper arch contact among (index-index), (middle-middle), or crossed (index-middle)
+  const d88 = dist2D(lmA[8], lmB[8]);
+  const d1212 = dist2D(lmA[12], lmB[12]);
+  const d812 = dist2D(lmA[8], lmB[12]);
+  const d128 = dist2D(lmA[12], lmB[8]);
+
+  let upperPairA = lmA[8];
+  let upperPairB = lmB[8];
+  let upperDist = d88;
+
+  if (d1212 < upperDist) {
+    upperDist = d1212;
+    upperPairA = lmA[12];
+    upperPairB = lmB[12];
+  }
+  if (d812 < upperDist) {
+    upperDist = d812;
+    upperPairA = lmA[8];
+    upperPairB = lmB[12];
+  }
+  if (d128 < upperDist) {
+    upperDist = d128;
+    upperPairA = lmA[12];
+    upperPairB = lmB[8];
+  }
+
+  const upperDistNorm = upperDist / palmRef;
+  const thumbDistNorm = dist2D(lmA[4], lmB[4]) / palmRef;
+
+  const avgUpperY = 0.5 * (upperPairA.y + upperPairB.y);
+  const avgThumbY = 0.5 * (lmA[4].y + lmB[4].y);
+  const verticalSpanNorm = (avgThumbY - avgUpperY) / palmRef;
+
+  // Heart lobes: palms & knuckles bow outward left and right of the center seam
+  const palmSpanX = Math.abs(lmA[9].x - lmB[9].x) / palmRef;
+  const mcpSpanX = Math.abs(lmA[5].x - lmB[5].x) / palmRef;
+  const upperGapX = Math.abs(upperPairA.x - upperPairB.x) / palmRef;
+  const thumbGapX = Math.abs(lmA[4].x - lmB[4].x) / palmRef;
+
+  // Interior cavity openness for each hand (prevents twin fists touching)
+  const openA = dist2D(upperPairA, lmA[4]) / palmA;
+  const openB = dist2D(upperPairB, lmB[4]) / palmB;
+
+  // Center of the formed heart (for visual feedback overlay)
+  const centerX = 0.25 * (upperPairA.x + upperPairB.x + lmA[4].x + lmB[4].x);
+  const centerY = 0.5 * (avgUpperY + avgThumbY);
+
+  const isHeart =
+    upperDistNorm < 0.78 &&
+    thumbDistNorm < 0.78 &&
+    verticalSpanNorm > 0.16 &&
+    palmSpanX > 0.62 &&
+    mcpSpanX > 0.45 &&
+    palmSpanX > Math.max(upperGapX, thumbGapX) + 0.28 &&
+    openA > 0.24 &&
+    openB > 0.24;
+
+  return {
+    isHeart,
+    centerX,
+    centerY,
+    upperDistNorm,
+    thumbDistNorm,
+    lobeSpanNorm: palmSpanX,
+  };
+}

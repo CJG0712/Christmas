@@ -41,6 +41,7 @@ export enum Gesture {
   FIVE = 'FIVE',
   PINCH = 'PINCH',
   LOVE_SIGN = 'LOVE_SIGN',
+  TWO_HAND_HEART = 'TWO_HAND_HEART',
 }
 
 export type ThemeId =

@@ -77,3 +77,17 @@ export function playFinaleArpeggio() {
     playBellNote(f, idx * 0.085, 2.2, 0.075);
   });
 }
+
+export function playHeartThemeChime() {
+  // Warm crystalline shimmer chord for two-hand heart color transformation + reindeer run
+  const notes = [587.33, 739.99, 880.0, 1174.66, 1479.98];
+  notes.forEach((f, idx) => {
+    playBellNote(f, idx * 0.065, 1.55, 0.062);
+  });
+}
+
+export function playSwipeChime() {
+  // Featherlight crisp glass flick when swiping left/right across photos
+  playBellNote(1046.5, 0, 0.28, 0.034);
+  playBellNote(1318.51, 0.03, 0.32, 0.024);
+}

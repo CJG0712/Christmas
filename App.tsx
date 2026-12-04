@@ -7,6 +7,7 @@ import AudioHandler from './components/AudioHandler';
 import IntroOverlay from './components/IntroOverlay';
 import {
   THEMES,
+  THEME_LIST,
   GALLERY_IMAGES,
   GESTURE_TO_MODE,
   GESTURE_TO_DIGIT,
@@ -17,8 +18,10 @@ import { saveImage, deleteImage, loadImages } from './lib/imageStore';
 import {
   playDigitChime,
   playFinaleArpeggio,
+  playHeartThemeChime,
   playModeChime,
   playPinchChime,
+  playSwipeChime,
 } from './lib/chimeAudio';
 
 const DEFAULT_AUDIO = 'audio/christmas-by-ikson.mp3';
@@ -49,6 +52,17 @@ const App: React.FC = () => {
   const [loveLockStep, setLoveLockStep] = useState(0);
   const [loveUnlocked, setLoveUnlocked] = useState(false);
   const lastLockTsRef = useRef(0);
+
+  // Two-hand heart color transformation + Christmas reindeer & matching-color hearts celebration state
+  const [colorBurstId, setColorBurstId] = useState(0);
+  const [themeToast, setThemeToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  // Silky 3D Cover-Flow left/right swipe photo carousel state
+  const [carouselOpen, setCarouselOpen] = useState(false);
+  const [activePhotoIndex, setActivePhotoIndex] = useState(0);
+  const carouselDragOffsetRef = useRef(0);
+  const carouselDraggingRef = useRef(false);
 
   const [telemetry, setTelemetry] = useState<TelemetryData>({ fps: null, latencyMs: null });
 
@@ -93,6 +107,12 @@ const App: React.FC = () => {
     [allGalleryImages, config.photoCount]
   );
 
+  const visiblePhotoCountRef = useRef(visibleGalleryImages.length);
+  useEffect(() => {
+    visiblePhotoCountRef.current = Math.max(1, visibleGalleryImages.length);
+    setActivePhotoIndex((prev) => prev % Math.max(1, visibleGalleryImages.length));
+  }, [visibleGalleryImages.length]);
+
   const [handTrackingEnabled, setHandTrackingEnabled] = useState(false);
   const [showIntro, setShowIntro] = useState(!SKIP_INTRO);
   const [soundBlocked, setSoundBlocked] = useState(false);
@@ -118,9 +138,13 @@ const App: React.FC = () => {
   });
 
   const chimesEnabledRef = useRef(config.enableChimes);
+  const currentThemeRef = useRef<ThemeId>(config.theme);
   useEffect(() => {
     chimesEnabledRef.current = config.enableChimes;
   }, [config.enableChimes]);
+  useEffect(() => {
+    currentThemeRef.current = config.theme;
+  }, [config.theme]);
 
   const loveLockActiveRef = useRef(loveLockActive);
   const loveLockStepRef = useRef(loveLockStep);
@@ -177,22 +201,124 @@ const App: React.FC = () => {
     });
   }, []);
 
-  // Keyboard shortcuts 0-7 for instant control even without webcam
+  const showCelebrationToast = useCallback((message: string) => {
+    setThemeToast(message);
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      setThemeToast(null);
+    }, 3600);
+  }, []);
+
+  const triggerThemeChange = useCallback(
+    (id: ThemeId, source: 'heart' | 'palette') => {
+      const t = THEMES[id];
+      setConfig((prev) => ({
+        ...prev,
+        theme: id,
+        treeColor1: t.particleMid,
+        treeColor2: t.particleDeep,
+        auroraColor: t.auroraB,
+        boxColor1: t.boxColor1,
+        boxColor2: t.boxColor2,
+        ribbonColor: t.ribbonColor,
+        baubleColor: t.baubleColor,
+      }));
+      setColorBurstId((c) => c + 1);
+      if (chimesEnabledRef.current) playHeartThemeChime();
+      showCelebrationToast(
+        source === 'heart'
+          ? `比心换色 ·「${t.name}」`
+          : `已切换「${t.name}」`
+      );
+    },
+    [showCelebrationToast]
+  );
+
+  const handleCycleThemeByHeart = useCallback(() => {
+    const curIdx = THEME_LIST.findIndex((t) => t.id === currentThemeRef.current);
+    const nextTheme = THEME_LIST[(curIdx + 1) % THEME_LIST.length];
+    currentThemeRef.current = nextTheme.id;
+    triggerThemeChange(nextTheme.id, 'heart');
+  }, [triggerThemeChange]);
+
+  const handleSwipePhoto = useCallback((direction: 'prev' | 'next') => {
+    const n = visiblePhotoCountRef.current;
+    setCarouselOpen(true);
+    setActivePhotoIndex((prev) => (direction === 'next' ? (prev + 1) % n : (prev - 1 + n) % n));
+    if (chimesEnabledRef.current) playSwipeChime();
+  }, []);
+
+  const handleJumpPhoto = useCallback((index: number) => {
+    const n = visiblePhotoCountRef.current;
+    setCarouselOpen(true);
+    setActivePhotoIndex(((index % n) + n) % n);
+    if (chimesEnabledRef.current) playSwipeChime();
+  }, []);
+
+  const handleSelectPhoto = useCallback(
+    (index: number) => {
+      setCarouselOpen((wasOpen) => {
+        if (!wasOpen) {
+          setActivePhotoIndex(index);
+          if (chimesEnabledRef.current) playPinchChime();
+          return true;
+        }
+        setActivePhotoIndex((prevIdx) => {
+          if (prevIdx !== index) {
+            if (chimesEnabledRef.current) playSwipeChime();
+            return index;
+          }
+          return prevIdx;
+        });
+        return true;
+      });
+    },
+    []
+  );
+
+  // Keyboard shortcuts 0-7, ArrowLeft/Right for silky photo swiping, Escape to close carousel, H to heart-switch theme
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (e.key === '0') switchMode(AppMode.TREE);
-      else if (e.key === '1') switchMode(AppMode.LOVE_520);
-      else if (e.key === '2') switchMode(AppMode.RING_TEXT);
-      else if (e.key === '3') switchMode(AppMode.LOVE_1314);
-      else if (e.key === '4') switchMode(AppMode.HEART);
-      else if (e.key === '5') switchMode(AppMode.GALAXY);
-      else if (e.key === '6') switchMode(AppMode.LOVE_5201314);
-      else if (e.key === '7') handleToggleLoveLock();
+      if (e.key === '0') {
+        setCarouselOpen(false);
+        switchMode(AppMode.TREE);
+      } else if (e.key === '1') {
+        setCarouselOpen(false);
+        switchMode(AppMode.LOVE_520);
+      } else if (e.key === '2') {
+        setCarouselOpen(false);
+        switchMode(AppMode.RING_TEXT);
+      } else if (e.key === '3') {
+        setCarouselOpen(false);
+        switchMode(AppMode.LOVE_1314);
+      } else if (e.key === '4') {
+        setCarouselOpen(false);
+        switchMode(AppMode.HEART);
+      } else if (e.key === '5') {
+        setCarouselOpen(false);
+        switchMode(AppMode.GALAXY);
+      } else if (e.key === '6') {
+        setCarouselOpen(false);
+        switchMode(AppMode.LOVE_5201314);
+      } else if (e.key === '7') {
+        setCarouselOpen(false);
+        handleToggleLoveLock();
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        handleSwipePhoto('next');
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        handleSwipePhoto('prev');
+      } else if (e.key === 'Escape') {
+        setCarouselOpen(false);
+      } else if (e.key === 'h' || e.key === 'H') {
+        handleCycleThemeByHeart();
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [switchMode, handleToggleLoveLock]);
+  }, [switchMode, handleToggleLoveLock, handleSwipePhoto, handleCycleThemeByHeart]);
 
   // Embedded zero-size canvas safeguard
   useEffect(() => {
@@ -239,7 +365,11 @@ const App: React.FC = () => {
     (nextGesture: Gesture) => {
       setGesture(nextGesture);
 
-      if (nextGesture === Gesture.IDLE || nextGesture === Gesture.PINCH) {
+      if (
+        nextGesture === Gesture.IDLE ||
+        nextGesture === Gesture.PINCH ||
+        nextGesture === Gesture.TWO_HAND_HEART
+      ) {
         return;
       }
 
@@ -268,6 +398,9 @@ const App: React.FC = () => {
 
       const mappedMode = GESTURE_TO_MODE[nextGesture];
       if (mappedMode) {
+        if (mappedMode === AppMode.TREE) {
+          setCarouselOpen(false);
+        }
         setMode(mappedMode);
         if (chimesEnabledRef.current) playModeChime();
       }
@@ -287,20 +420,12 @@ const App: React.FC = () => {
     if (chimesEnabledRef.current) playPinchChime();
   }, []);
 
-  const handleSelectTheme = useCallback((id: ThemeId) => {
-    const t = THEMES[id];
-    setConfig((prev) => ({
-      ...prev,
-      theme: id,
-      treeColor1: t.particleMid,
-      treeColor2: t.particleDeep,
-      auroraColor: t.auroraB,
-      boxColor1: t.boxColor1,
-      boxColor2: t.boxColor2,
-      ribbonColor: t.ribbonColor,
-      baubleColor: t.baubleColor,
-    }));
-  }, []);
+  const handleSelectTheme = useCallback(
+    (id: ThemeId) => {
+      triggerThemeChange(id, 'palette');
+    },
+    [triggerThemeChange]
+  );
 
   const handleResetDefaults = useCallback(() => {
     setConfig((prev) => ({
@@ -388,6 +513,17 @@ const App: React.FC = () => {
         loveUnlocked={loveUnlocked}
         onToggleLoveLock={handleToggleLoveLock}
         onManualLockStep={() => advanceLoveStep(loveLockStep)}
+        onTriggerHeartTheme={handleCycleThemeByHeart}
+        themeToast={themeToast}
+        visibleGalleryImages={visibleGalleryImages}
+        carouselOpen={carouselOpen}
+        activePhotoIndex={activePhotoIndex}
+        carouselDragOffsetRef={carouselDragOffsetRef}
+        carouselDraggingRef={carouselDraggingRef}
+        onToggleCarousel={() => setCarouselOpen((v) => !v)}
+        onCloseCarousel={() => setCarouselOpen(false)}
+        onSwipePhoto={handleSwipePhoto}
+        onJumpPhoto={handleJumpPhoto}
       />
 
       <AudioHandler
@@ -401,9 +537,13 @@ const App: React.FC = () => {
         <HandController
           handRef={handRef}
           onGestureChange={handleGestureChange}
+          onTwoHandHeart={handleCycleThemeByHeart}
+          onPhotoSwipe={handleSwipePhoto}
           onLatencyUpdate={handleLatencyUpdate}
           cameraScale={config.cameraScale}
           showCamera={true}
+          accentColor={config.treeColor1}
+          swipeEnabled={!loveLockActive}
         />
       )}
 
@@ -425,6 +565,12 @@ const App: React.FC = () => {
           config={config}
           theme={theme}
           images={visibleGalleryImages}
+          colorBurstId={colorBurstId}
+          carouselOpen={carouselOpen}
+          activePhotoIndex={activePhotoIndex}
+          carouselDragOffsetRef={carouselDragOffsetRef}
+          carouselDraggingRef={carouselDraggingRef}
+          onSelectPhoto={handleSelectPhoto}
           onFpsUpdate={handleFpsUpdate}
           onPinchGrab={handlePinchGrab}
         />

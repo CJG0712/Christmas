@@ -10,6 +10,7 @@ import Ground from './Ground';
 import GarlandLights from './GarlandLights';
 import NightSkyBackdrop from './NightSkyBackdrop';
 import RomanticAtmosphere from './RomanticAtmosphere';
+import ChristmasReindeer from './ChristmasReindeer';
 import { AppMode, AudioData, HandData, SceneConfig, ThemePalette } from '../types';
 import * as THREE from 'three';
 
@@ -20,6 +21,12 @@ interface Props {
   config: SceneConfig;
   theme: ThemePalette;
   images: string[];
+  colorBurstId: number;
+  carouselOpen: boolean;
+  activePhotoIndex: number;
+  carouselDragOffsetRef: React.MutableRefObject<number>;
+  carouselDraggingRef: React.MutableRefObject<boolean>;
+  onSelectPhoto: (index: number) => void;
   onFpsUpdate?: (fps: number) => void;
   onPinchGrab?: () => void;
 }
@@ -31,6 +38,11 @@ const SceneContent: React.FC<Props> = ({
   config,
   theme,
   images,
+  carouselOpen,
+  activePhotoIndex,
+  carouselDragOffsetRef,
+  carouselDraggingRef,
+  onSelectPhoto,
   onFpsUpdate,
   onPinchGrab,
 }) => {
@@ -116,8 +128,14 @@ const SceneContent: React.FC<Props> = ({
         mode={mode}
         images={images}
         theme={theme}
+        accentColor={config.treeColor1}
         handRef={handRef}
         showPhotoGlow={config.showPhotoGlow}
+        carouselOpen={carouselOpen}
+        activePhotoIndex={activePhotoIndex}
+        carouselDragOffsetRef={carouselDragOffsetRef}
+        carouselDraggingRef={carouselDraggingRef}
+        onSelectPhoto={onSelectPhoto}
         onPinchGrab={onPinchGrab}
       />
     </group>
@@ -131,6 +149,12 @@ const Experience: React.FC<Props> = ({
   config,
   theme,
   images,
+  colorBurstId,
+  carouselOpen,
+  activePhotoIndex,
+  carouselDragOffsetRef,
+  carouselDraggingRef,
+  onSelectPhoto,
   onFpsUpdate,
   onPinchGrab,
 }) => {
@@ -181,6 +205,14 @@ const Experience: React.FC<Props> = ({
           visible={config.showRomanticOverlay}
         />
 
+        {/* Iconic Running Christmas Reindeer + Color-Matched Side Hearts on Theme Color Change */}
+        <ChristmasReindeer
+          colorBurstId={colorBurstId}
+          theme={theme}
+          accentColor={config.treeColor1}
+          secondaryColor={config.auroraColor}
+        />
+
         <SceneContent
           mode={mode}
           audioRef={audioRef}
@@ -188,6 +220,12 @@ const Experience: React.FC<Props> = ({
           config={config}
           theme={theme}
           images={images}
+          colorBurstId={colorBurstId}
+          carouselOpen={carouselOpen}
+          activePhotoIndex={activePhotoIndex}
+          carouselDragOffsetRef={carouselDragOffsetRef}
+          carouselDraggingRef={carouselDraggingRef}
+          onSelectPhoto={onSelectPhoto}
           onFpsUpdate={onFpsUpdate}
           onPinchGrab={onPinchGrab}
         />
@@ -213,9 +251,9 @@ const Experience: React.FC<Props> = ({
         )}
 
         <OrbitControls
-          enableZoom={true}
+          enableZoom={!carouselOpen}
           enablePan={false}
-          enableRotate={true}
+          enableRotate={!carouselOpen}
           maxDistance={44}
           minDistance={9}
           maxPolarAngle={Math.PI * 0.62}

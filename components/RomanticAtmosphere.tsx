@@ -222,7 +222,7 @@ const RomanticAtmosphere: React.FC<Props> = ({ mode, theme, accentColor, visible
           <sprite key={idx} scale={[item.scale, item.scale, 1]}>
             <spriteMaterial
               map={heartTex}
-              color={item.tintMix > 0.45 ? accentColor : theme.particleAccent}
+              color={item.tintMix > 0.35 ? accentColor : theme.ringColor}
               transparent
               opacity={0.5}
               depthWrite={false}
